@@ -139,6 +139,14 @@ code{font-family:Consolas,"Courier New",monospace;font-size:.92em}
   </section>
 
   <section class="card wide">
+    <h2>小窓の状態</h2>
+    <div class="btnrow">
+      <span id="smallState" class="st-mut">小窓は開いていません</span>
+      <button id="closeSmallBtn" disabled>小窓を閉じる</button>
+    </div>
+  </section>
+
+  <section class="card wide">
     <h2>ログ</h2>
     <pre id="log"></pre>
   </section>
@@ -161,7 +169,6 @@ let device = null;
 let waiters = [];        // {match, resolve, reject, timer}
 let live = { running:false, timer:null, lastOk:0, count:0, windowStart:0, rate:0, layer:null };
 let sessionDead = false; // timeout後は再接続まで送信しない
-let pipWindow = null;
 
 function log(msg){
   const t = new Date().toLocaleTimeString("ja-JP",{hour12:false});
@@ -431,65 +438,67 @@ setInterval(()=>{ // 古い情報を現在として表示しない
   }
 },250);
 
-// ---- PiP小窓 ----
-el.pipBtn.addEventListener("click", async ()=>{
-  log("小窓ボタンが押されました（PiP対応: "+("documentPictureInPicture" in window)+"）");
-  if(pipWindow && !pipWindow.closed){ pipWindow.focus(); log("小窓は既に開いています（前面に出しました）"); return; }
-  try{
-    if(!("documentPictureInPicture" in window)) throw new Error("このブラウザはDocument PiP非対応です");
-    const pip = await documentPictureInPicture.requestWindow({width:640,height:360}); pipWindow = pip;
-    const style = document.createElement("style");
-    style.textContent = [...document.styleSheets[0].cssRules].map(r=>r.cssText).join("\n");
-    pip.document.head.appendChild(style);
-    pip.document.body.style.margin="0";
-    const card = el.liveCard;
-    const placeholder = document.createComment("liveCard");
-    card.parentNode.insertBefore(placeholder, card);
-    pip.document.body.appendChild(card);
-    pip.addEventListener("pagehide", ()=>{
-      pipWindow = null;
-      if(placeholder.parentNode){ placeholder.parentNode.insertBefore(card, placeholder); placeholder.remove(); }
-    });
-    log("PiP小窓を開きました（サイズ "+pip.innerWidth+"x"+pip.innerHeight+" / 位置 "+pip.screenX+","+pip.screenY+"）");
-  }catch(err){
-    log("PiPエラー: "+err.name+" "+err.message+" → 通常の別ウィンドウで開きます");
-    const w = window.open("", "orca-live", "width=680,height=420");
-    if(!w){ log("別ウィンドウも開けませんでした（ポップアップブロックを確認してください）"); return; }
-    const style = document.createElement("style");
-    style.textContent = [...document.styleSheets[0].cssRules].map(r=>r.cssText).join("\n");
-    w.document.head.appendChild(style);
-    w.document.title = "Orca echo ライブ表示";
-    w.document.body.style.margin="0";
-    const card = el.liveCard;
-    const placeholder = document.createComment("liveCard");
-    card.parentNode.insertBefore(placeholder, card);
-    w.document.body.appendChild(card);
-    w.addEventListener("pagehide", ()=>{
-      placeholder.parentNode.insertBefore(card, placeholder);
-      placeholder.remove();
-    });
-    log("別ウィンドウを開きました（最前面固定はPowerToys Always On Top等で）");
-  }
-});
-
-
-// ---- 別ウィンドウ（クリックと同期して開く）----
-el.winBtn.addEventListener("click", ()=>{
-  const w = window.open("", "orca-live", "width=680,height=460");
-  if(!w){ log("別ウィンドウを開けませんでした（ポップアップブロックを確認してください）"); return; }
+// ---- 小窓（PiP / 別ウィンドウ）: 状態機械 MAIN→OPENING→PIP|POPUP→MAIN ----
+const cardHome = {parent: el.liveCard.parentNode, next: el.liveCard.nextSibling};
+let smallState = "MAIN"; // MAIN | OPENING | PIP | POPUP
+let smallWindow = null;
+function setSmallState(s){
+  smallState = s;
+  const label = {MAIN:"小窓は開いていません", OPENING:"小窓を開いています…", PIP:"小窓（PiP）で表示中", POPUP:"別ウィンドウで表示中"}[s];
+  $("smallState").textContent = label;
+  $("closeSmallBtn").disabled = (s==="MAIN" || s==="OPENING");
+  el.pipBtn.disabled = (s!=="MAIN") || !("documentPictureInPicture" in window) || !live.running;
+  el.winBtn.disabled = (s!=="MAIN") || !live.running;
+}
+function restoreCard(){
+  if(cardHome.next && cardHome.next.parentNode===cardHome.parent) cardHome.parent.insertBefore(el.liveCard, cardHome.next);
+  else cardHome.parent.appendChild(el.liveCard);
+}
+function moveCardTo(win, kind){
   const style = document.createElement("style");
   style.textContent = [...document.styleSheets[0].cssRules].map(r=>r.cssText).join("\n");
-  w.document.head.appendChild(style);
-  w.document.title = "Orca echo ライブ表示";
-  w.document.body.style.margin="0";
-  const card = el.liveCard;
-  const placeholder = document.createComment("liveCard");
-  card.parentNode.insertBefore(placeholder, card);
-  w.document.body.appendChild(card);
-  w.addEventListener("pagehide", ()=>{
-    if(placeholder.parentNode){ placeholder.parentNode.insertBefore(card, placeholder); placeholder.remove(); }
-  });
-  log("別ウィンドウを開きました（最前面固定はPowerToys Always On Top等で）");
+  win.document.head.appendChild(style);
+  win.document.title = "Orca echo ライブ表示";
+  win.document.body.style.margin="0";
+  win.document.body.appendChild(el.liveCard);
+  smallWindow = win;
+  setSmallState(kind);
+  win.addEventListener("pagehide", ()=>{
+    if(smallWindow===win){ smallWindow=null; restoreCard(); setSmallState("MAIN"); log("小窓を閉じました（カードをメイン画面に戻しました）"); }
+  }, {once:true});
+}
+$("closeSmallBtn").addEventListener("click", ()=>{
+  if(smallWindow && !smallWindow.closed) smallWindow.close();
+});
+el.pipBtn.addEventListener("click", async ()=>{
+  if(smallState!=="MAIN") return;
+  log("小窓ボタンが押されました（PiP対応: "+("documentPictureInPicture" in window)+"）");
+  setSmallState("OPENING");
+  let pip = null;
+  try{
+    if(!("documentPictureInPicture" in window)) throw new Error("このブラウザはDocument PiP非対応です");
+    pip = await documentPictureInPicture.requestWindow({width:640, height:360, preferInitialWindowPlacement:true});
+    moveCardTo(pip, "PIP");
+    log("PiP小窓を開きました（サイズ "+pip.innerWidth+"x"+pip.innerHeight+" / 位置 "+pip.screenX+","+pip.screenY+"）");
+  }catch(err){
+    if(pip && !pip.closed) pip.close();
+    smallWindow=null; restoreCard(); setSmallState("MAIN");
+    log("PiPエラー: "+err.name+" "+err.message+"（別ウィンドウ表示も試せます）");
+  }
+});
+el.winBtn.addEventListener("click", ()=>{
+  if(smallState!=="MAIN") return;
+  setSmallState("OPENING");
+  const w = window.open("", "orca-live", "width=680,height=460");
+  if(!w){ setSmallState("MAIN"); log("別ウィンドウを開けませんでした（ポップアップブロックを確認してください）"); return; }
+  try{
+    moveCardTo(w, "POPUP");
+    log("別ウィンドウを開きました（最前面固定はPowerToys Always On Top等で）");
+  }catch(err){
+    if(!w.closed) w.close();
+    smallWindow=null; restoreCard(); setSmallState("MAIN");
+    log("別ウィンドウエラー: "+err.name+" "+err.message);
+  }
 });
 
 // ---- 結果保存 ----
