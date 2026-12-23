@@ -74,26 +74,34 @@ code{font-family:Consolas,"Courier New",monospace;font-size:.92em}
 <main>
 <header class="ed-head">
   <div><p class="overline">ORCA ECHO · JP</p><h1>キー配列エディター</h1></div>
-  <div class="ed-actions"><span id="editCount" role="status">変更 0 件</span><button id="exportMap" class="primary" disabled>JSONを書き出す</button></div>
+  <div class="ed-actions">
+    <span id="editCount" role="status">変更 0 件</span><button id="exportMap" class="primary" aria-describedby="exportReason" disabled>キー設定を書き出す</button>
+    <div class="export-guide"><span id="exportReason" role="status">先に設定を開いてください</span>
+      <button id="chooseTemplate" aria-label="ひな型のLauncher JSONを選ぶ" hidden>選ぶ</button></div>
+  </div>
 </header>
 <section class="card source-card" aria-labelledby="sourceHeading">
   <div><p class="overline">PROFILE</p><h2 id="sourceHeading">編集する設定</h2><p id="sourceName" class="sub">Launcherで書き出したJSONを開くか、実機から読み取ります。</p></div>
-  <div class="actions"><button id="openMap" class="primary">JSONを開く</button><button id="openDiagnostics">実機から読み取る</button><button id="chooseTemplate" hidden>ひな型を選ぶ</button></div>
+  <div class="actions"><button id="openMap" class="primary">JSONを開く</button><button id="openDiagnostics">実機から読み取る</button></div>
   <input type="file" id="mapFile" accept=".json,application/json" hidden><input type="file" id="templateFile" accept=".json,application/json" hidden>
 </section>
+<p id="hardwareNotice" class="transfer-note" hidden>編集・書き出しだけでは実機に反映されません。反映するには、書き出したJSONを公式Launcherで取り込んでください。</p>
 <p id="editorMessage" role="status" aria-live="polite"></p>
 <section id="editWorkspace" hidden aria-label="キーマップ編集">
  <div class="card">
   <div class="board-head"><div><p class="overline">KEYMAP</p><h2>編集するキーを選ぶ</h2></div>
    <div class="actions"><button id="undoMap" disabled>↶ 取り消す</button><button id="redoMap" disabled>↷ やり直す</button></div></div>
-  <div id="editLayers" role="group" aria-label="編集レイヤー"></div>
+  <div class="board-tools"><div id="editLayers" role="group" aria-label="編集レイヤー"></div>
+   <label class="layout-control">キー図 <select id="layoutChoice" aria-label="キー図の配置"><option value="auto">自動</option><option value="row">横並び</option><option value="stack">上下積み</option></select></label></div>
+  <p id="layoutFallback" class="note" hidden>幅が狭いため一時的に上下表示</p>
   <div class="workspace">
    <div class="hands" id="keyDiagram"><section><h3>左手</h3><div id="leftHand" class="hand"></div></section><section><h3>右手</h3><div id="rightHand" class="hand"></div></section></div>
-   <section id="keyDetail" class="detail" aria-labelledby="detailTitle"><p class="overline">KEY INSPECTOR</p><h3 id="detailTitle" tabindex="-1">割り当て</h3><div id="keyInfo"></div>
+   <div id="mobileKey" hidden><div><span id="mobileCoord"></span><strong id="mobileSummary"></strong></div><button id="mobileEdit" aria-haspopup="dialog" aria-controls="editSheet">変更</button></div>
+   <div id="inlineDetail"><section id="keyDetail" class="detail" aria-labelledby="detailTitle"><p class="overline">KEY INSPECTOR</p><h3 id="detailTitle" tabindex="-1">割り当て</h3><div id="keyInfo"></div>
     <label for="keySearch">割り当てを検索</label><input type="search" id="keySearch" placeholder="例：たぶ、コピー" autocomplete="off">
     <label for="keyCategory">カテゴリ</label><select id="keyCategory"></select><div id="choices" aria-label="割り当て候補"></div>
-    <button id="backBoard">キー図に戻る ↑</button>
-   </section>
+    </section></div>
+   <dialog id="editSheet" aria-labelledby="sheetTitle"><div class="sheet-head"><h3 id="sheetTitle">割り当てを変更</h3><button id="closeSheet" autofocus>閉じる</button></div><div id="sheetContent"></div></dialog>
   </div>
  </div>
  <details class="card extra-info"><summary>キー図にない位置</summary><p class="note">用途未確認の予備2位置（現在のレイヤー・1行目、閲覧のみ）</p><p id="reservedSlots"></p><p class="note">ノブやパッドの設定、その他の非表示位置は変更せず、書き出すときにそのまま残します。</p></details>
@@ -142,7 +150,7 @@ code{font-family:Consolas,"Courier New",monospace;font-size:.92em}
     </ol>
     <div class="btnrow">
       <button id="diagBtn" class="primary" disabled>診断を実行</button>
-      <button id="downloadBtn" disabled>診断結果を保存</button>
+      <button id="downloadBtn" disabled>診断ログを保存</button>
     </div>
     <p class="note">許可リストにある読み取りコマンドだけを、1件ずつ応答を確認しながら送ります。タイムアウトや想定外の応答があれば、その時点で停止します（自動再試行はしません）。</p>
   </section>
@@ -671,6 +679,7 @@ log("ページ読み込み完了。接続方式を選んでデバイスを選ん
 <script src="./editor/vendor/md5.js"></script>
 <script src="./editor/catalog.js"></script>
 <script src="./editor/model.js"></script>
+<script src="./editor/view.js"></script>
 <script src="./editor/ui.js"></script>
 </body>
 </html>
