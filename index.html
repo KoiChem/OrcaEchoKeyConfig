@@ -133,6 +133,7 @@ code{font-family:Consolas,"Courier New",monospace;font-size:.92em}
     <div class="btnrow">
       <button id="liveBtn" class="primary" disabled>ライブ開始</button>
       <button id="pipBtn" disabled>小窓（PiP）で表示</button>
+      <button id="winBtn" disabled>別ウィンドウで表示</button>
     </div>
     <p class="note">Fn1／Fn2／両押しでレイヤー表示が L1／L2／L3 に変わるか、押したキーの位置が光るかを確認してください。他のアプリに切り替えた状態でも更新が続くかが常時表示の要です。パスワード入力時はライブを停止してください。</p>
   </section>
@@ -419,6 +420,7 @@ $("liveBtn").addEventListener("click", ()=>{
   live.running=true; live.count=0; live.windowStart=performance.now(); live.rate=0;
   $("liveBtn").textContent="一時停止";
   $("pipBtn").disabled = !("documentPictureInPicture" in window);
+  $("winBtn").disabled = false;
   log("ライブ開始");
   liveTick();
 });
@@ -447,7 +449,7 @@ $("pipBtn").addEventListener("click", async ()=>{
       pipWindow = null;
       if(placeholder.parentNode){ placeholder.parentNode.insertBefore(card, placeholder); placeholder.remove(); }
     });
-    log("PiP小窓を開きました");
+    log("PiP小窓を開きました（サイズ "+pip.innerWidth+"x"+pip.innerHeight+" / 位置 "+pip.screenX+","+pip.screenY+"）");
   }catch(err){
     log("PiPエラー: "+err.name+" "+err.message+" → 通常の別ウィンドウで開きます");
     const w = window.open("", "orca-live", "width=680,height=420");
@@ -467,6 +469,26 @@ $("pipBtn").addEventListener("click", async ()=>{
     });
     log("別ウィンドウを開きました（最前面固定はPowerToys Always On Top等で）");
   }
+});
+
+
+// ---- 別ウィンドウ（クリックと同期して開く）----
+$("winBtn").addEventListener("click", ()=>{
+  const w = window.open("", "orca-live", "width=680,height=460");
+  if(!w){ log("別ウィンドウを開けませんでした（ポップアップブロックを確認してください）"); return; }
+  const style = document.createElement("style");
+  style.textContent = [...document.styleSheets[0].cssRules].map(r=>r.cssText).join("\n");
+  w.document.head.appendChild(style);
+  w.document.title = "Orca echo ライブ表示";
+  w.document.body.style.margin="0";
+  const card = $("liveCard");
+  const placeholder = document.createComment("liveCard");
+  card.parentNode.insertBefore(placeholder, card);
+  w.document.body.appendChild(card);
+  w.addEventListener("pagehide", ()=>{
+    if(placeholder.parentNode){ placeholder.parentNode.insertBefore(card, placeholder); placeholder.remove(); }
+  });
+  log("別ウィンドウを開きました（最前面固定はPowerToys Always On Top等で）");
 });
 
 // ---- 結果保存 ----
