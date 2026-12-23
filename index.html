@@ -163,6 +163,8 @@ let sessionDead = false; // timeout後は再接続まで送信しない
 function log(msg){
   const t = new Date().toLocaleTimeString("ja-JP",{hour12:false});
   logEl.textContent += `[${t}] ${msg}\n`;
+  const lines = logEl.textContent.split("\n");
+  if(lines.length > 301) logEl.textContent = lines.slice(-301).join("\n");
   logEl.scrollTop = logEl.scrollHeight;
 }
 function hex(n,w){ return n.toString(16).toUpperCase().padStart(w||2,"0"); }
@@ -206,7 +208,7 @@ function onReport(e){
   }
   if(data[0]!==0xA3 && data[0]!==0xBC) log("未照合の受信: "+bytesHex(data,8));
 }
-async function sendAndWait(payload, match, label, timeoutMs){
+async function sendAndWait(payload, match, label, timeoutMs, quiet){
   if(sessionDead) throw new Error("セッション停止中（再接続してください）");
   if(waiters.length) throw new Error("前のリクエストが未完了です");
   const buf = new Uint8Array(32); buf.set(payload.slice(0,32));
@@ -217,10 +219,10 @@ async function sendAndWait(payload, match, label, timeoutMs){
     }, timeoutMs||1500)};
     waiters.push(w);
   });
-  log("送信 "+label+": "+bytesHex(buf,8));
+  if(!quiet) log("送信 "+label+": "+bytesHex(buf,8));
   await device.sendReport(0, buf);
   const data = await p;
-  log("受信 "+label+": "+bytesHex(data,16));
+  if(!quiet) log("受信 "+label+": "+bytesHex(data,16));
   return data;
 }
 const isCmd = c => d => d[0]===c;
@@ -385,9 +387,9 @@ async function liveTick(){
   if(!live.running) return;
   const t0=performance.now();
   try{
-    const d = await sendAndWait([0xA3], isCmd(0xA3), "A3", 800);
+    const d = await sendAndWait([0xA3], isCmd(0xA3), "A3", 800, true);
     updateLayer(d[1]);
-    const m = await sendAndWait([0x02,0x03,0], x=>x[0]===0x02&&x[1]===0x03, "02 03", 800);
+    const m = await sendAndWait([0x02,0x03,0], x=>x[0]===0x02&&x[1]===0x03, "02 03", 800, true);
     showMatrix(decodeMatrix(m));
     live.lastOk=performance.now(); live.count++;
     if(t0-live.windowStart>=1000){
