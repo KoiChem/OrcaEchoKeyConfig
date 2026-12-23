@@ -173,3 +173,12 @@ test('transport choice stays fixed for a connection and becomes editable on disc
   const a=app();await a.connect();assert(a.radios.every(r=>r.disabled));await a.click('disconnectBtn');
   assert(a.radios.every(r=>!r.disabled));
 });
+test('editor receives only copied, validated keymap; editing adds zero HID reports',async()=>{
+  const a=app();let imports=[];a.ctx.window.OrcaEditUI={importSnapshot(v){imports.push(Array.from(v))}};
+  await a.click('useSnapshot');assert.equal(imports.length,0);
+  const d=await a.ready(),sent=d.sends.length;await a.click('useSnapshot');
+  assert.deepEqual(imports[0],a.result().steps.keymap.value.layers.flatMap(l=>l.values));assert.equal(d.sends.length,sent);
+  imports[0][0]=65535;assert.notEqual(a.result().steps.keymap.value.layers[0].values[0],65535);
+  await a.live();await tick();await a.click('useSnapshot');assert.equal(imports.length,1);
+  await a.hid.fire('disconnect',{device:d});await a.click('useSnapshot');assert.equal(imports.length,1);
+});

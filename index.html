@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Orca echo 接続診断（開発用）</title>
-<meta name="description" content="Orca echo Configurator 開発用の読み取り専用接続診断ページ。Unofficial tool by KoiChem.">
+<title>Orca echo｜キー配列エディター</title>
+<meta name="description" content="Orca echo JPのキーマップを端末内で編集・書き出し。設定は本体に書き込みません。Unofficial tool by KoiChem.">
 <style>
 :root{
   --bg:#f4f6f8; --surface:#ffffff; --surface2:#eef2f5; --text:#17202a; --muted:#5b6b7a;
@@ -68,14 +68,40 @@ ol.steps li.run{font-weight:650}
 footer{color:var(--muted);font-size:13px;margin-top:18px}
 code{font-family:Consolas,"Courier New",monospace;font-size:.92em}
 </style>
+<link rel="stylesheet" href="./editor/style.css">
 </head>
 <body>
 <main>
-<header>
-  <h1>Orca echo 接続診断<span class="badge">開発用・読み取り専用</span></h1>
-  <p class="sub">Orca echo Configurator（非公式・KoiChem）の技術検証ページです。デバイスへ設定を書き込む機能はありません。キー入力の履歴は保存も送信もされません。</p>
+<header class="ed-head">
+  <div><p class="overline">ORCA ECHO · JP</p><h1>キー配列エディター</h1></div>
+  <div class="ed-actions"><span id="editCount" role="status">変更 0 件</span><button id="exportMap" class="primary" disabled>JSONを書き出す</button></div>
 </header>
-
+<section class="card source-card" aria-labelledby="sourceHeading">
+  <div><p class="overline">PROFILE</p><h2 id="sourceHeading">編集する設定</h2><p id="sourceName" class="sub">Launcherで書き出したJSONを開くか、実機から読み取ります。</p></div>
+  <div class="actions"><button id="openMap" class="primary">JSONを開く</button><button id="openDiagnostics">実機から読み取る</button><button id="chooseTemplate" hidden>ひな型を選ぶ</button></div>
+  <input type="file" id="mapFile" accept=".json,application/json" hidden><input type="file" id="templateFile" accept=".json,application/json" hidden>
+</section>
+<p id="editorMessage" role="status" aria-live="polite"></p>
+<section id="editWorkspace" hidden aria-label="キーマップ編集">
+ <div class="card">
+  <div class="board-head"><div><p class="overline">KEYMAP</p><h2>編集するキーを選ぶ</h2></div>
+   <div class="actions"><button id="undoMap" disabled>↶ 取り消す</button><button id="redoMap" disabled>↷ やり直す</button></div></div>
+  <div id="editLayers" role="group" aria-label="編集レイヤー"></div>
+  <div class="workspace">
+   <div class="hands" id="keyDiagram"><section><h3>左手</h3><div id="leftHand" class="hand"></div></section><section><h3>右手</h3><div id="rightHand" class="hand"></div></section></div>
+   <section id="keyDetail" class="detail" aria-labelledby="detailTitle"><p class="overline">KEY INSPECTOR</p><h3 id="detailTitle" tabindex="-1">割り当て</h3><div id="keyInfo"></div>
+    <label for="keySearch">割り当てを検索</label><input type="search" id="keySearch" placeholder="例：たぶ、コピー" autocomplete="off">
+    <label for="keyCategory">カテゴリ</label><select id="keyCategory"></select><div id="choices" aria-label="割り当て候補"></div>
+    <button id="backBoard">キー図に戻る ↑</button>
+   </section>
+  </div>
+ </div>
+ <details class="card extra-info"><summary>キー図にない位置</summary><p class="note">用途未確認の予備2位置（現在のレイヤー・1行目、閲覧のみ）</p><p id="reservedSlots"></p><p class="note">ノブやパッドの設定、その他の非表示位置は変更せず、書き出すときにそのまま残します。</p></details>
+ <details id="diffPanel" class="card"><summary>変更の一覧 <span id="diffCount"></span></summary><ul id="diffList"></ul></details>
+</section>
+<details id="diagnosticPanel" class="card diagnostic"><summary>接続・読み取り診断とライブ表示</summary>
+ <p class="note">① 機器を接続 → ② 診断を実行 → ③ 結果を編集。実機への設定書き込みはありません。</p>
+ <button id="useSnapshot" disabled>読み取った448値を編集</button>
 <div class="grid">
   <section class="card">
     <h2>1. 接続</h2>
@@ -152,6 +178,7 @@ code{font-family:Consolas,"Courier New",monospace;font-size:.92em}
   </section>
 </div>
 
+</details>
 <footer>
   Unofficial keymap tool by KoiChem. Keychron / Orca echo は各権利者の商標です。本ページは公式製品・公式サポートとは関係ありません。<br>
   診断結果の保存ファイルには、デバイス情報と診断コマンドの応答だけが含まれます（押下キーの履歴は含まれません）。
@@ -321,6 +348,7 @@ function syncControls(){
   $('connectBtn').disabled=changing||!navigator.hid;
   $('disconnectBtn').disabled=changing||!session;
   $('diagBtn').disabled=!enabled||!!busy;
+  $('useSnapshot').disabled=!enabled||!session?.diagnosed||!!busy;
   el.liveBtn.disabled=!enabled||!session?.diagnosed||!!(busy&&(busy.kind!=='live'||busy.stopping));
   $('downloadBtn').disabled=changing||!session||!!(busy&&busy.kind==='diag');
 }
@@ -583,7 +611,17 @@ $("downloadBtn").addEventListener("click", ()=>{
   a.download="orca-echo-diagnostic-"+new Date().toISOString().slice(0,19).replace(/[:T]/g,"-")+".json";
   a.click(); URL.revokeObjectURL(a.href);
 });
+$('useSnapshot').addEventListener('click',()=>{
+  if(changing||busy||!session?.allowed||session.dead||!session.diagnosed)return;
+  const layers=result.steps.keymap?.value?.layers;
+  if(layers?.length===8&&layers.every((l,i)=>l.layer===i&&l.values.length===56))
+    window.OrcaEditUI?.importSnapshot(layers.flatMap(l=>l.values));
+});
 log("ページ読み込み完了。接続方式を選んでデバイスを選んでください。");
 </script>
+<script src="./editor/vendor/md5.js"></script>
+<script src="./editor/catalog.js"></script>
+<script src="./editor/model.js"></script>
+<script src="./editor/ui.js"></script>
 </body>
 </html>
