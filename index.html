@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Orca echo 接続診断（開発用）</title>
+<meta name="description" content="Orca echo Configurator 開発用の読み取り専用接続診断ページ。Unofficial tool by KoiChem.">
+<style>
+:root{
+  --bg:#f4f6f8; --surface:#ffffff; --surface2:#eef2f5; --text:#17202a; --muted:#5b6b7a;
+  --border:#d7e0e8; --accent:#0b6e63; --accent-text:#ffffff; --ok:#137547; --warn:#9a6a00;
+  --radius:14px;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#10161c; --surface:#18212b; --surface2:#1f2a36; --text:#e8eef4; --muted:#9db0c0;
+    --border:#2c3a48; --accent:#2ea89a; --accent-text:#06231f; --ok:#4cc38a; --warn:#e0b34c; --bad:#ff8a80; }
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);
+  font-family:"Segoe UI","Hiragino Kaku Gothic ProN","Yu Gothic UI",Meiryo,sans-serif;
+  font-size:16px;line-height:1.55;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+main{max-width:1100px;margin:0 auto;padding:16px 14px 48px}
+header{margin:8px 0 14px}
+h1{font-size:24px;margin:0 0 2px;font-weight:650}
+.sub{color:var(--muted);font-size:14px;margin:0}
+.badge{display:inline-block;background:var(--surface2);border:1px solid var(--border);border-radius:999px;
+  padding:2px 10px;font-size:13px;color:var(--muted);vertical-align:2px;margin-left:6px}
+.grid{display:grid;grid-template-columns:1fr;gap:12px}
+@media(min-width:720px){.grid{grid-template-columns:1fr 1fr}}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:14px}
+.card h2{font-size:17px;margin:0 0 10px;font-weight:650}
+.wide{grid-column:1/-1}
+button{font:inherit;min-height:44px;border-radius:10px;border:1px solid var(--border);
+  background:var(--surface2);color:var(--text);padding:8px 16px;cursor:pointer}
+button.primary{background:var(--accent);color:var(--accent-text);border-color:transparent;font-weight:650}
+button:disabled{opacity:.45;cursor:not-allowed}
+.btnrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+label.radio{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:6px 12px;
+  border:1px solid var(--border);border-radius:10px;background:var(--surface2);cursor:pointer}
+input[type=radio]{width:18px;height:18px;accent-color:var(--accent)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{padding:6px 4px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top;word-break:break-all}
+td:first-child{color:var(--muted);white-space:nowrap;width:42%}
+.st-ok{color:var(--ok);font-weight:650}.st-warn{color:var(--warn);font-weight:650}
+.st-bad{color:var(--bad);font-weight:650}.st-mut{color:var(--muted)}
+ol.steps{margin:0;padding-left:22px}
+ol.steps li{margin:4px 0}
+ol.steps li.done{color:var(--ok)}
+ol.steps li.fail{color:var(--bad)}
+ol.steps li.run{font-weight:650}
+#log{background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:10px;
+  font-family:Consolas,"Courier New",monospace;font-size:12.5px;line-height:1.5;
+  max-height:320px;overflow:auto;white-space:pre-wrap;word-break:break-all;margin:0}
+.note{color:var(--muted);font-size:14px}
+.live-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+#layerBig{font-size:44px;font-weight:650;line-height:1.1;font-variant-numeric:tabular-nums}
+#liveState{font-size:15px}
+.matrix{display:grid;grid-template-columns:repeat(14,1fr);gap:3px;margin-top:10px}
+.matrix div{aspect-ratio:1/1;border:1px solid var(--border);border-radius:4px;background:var(--surface2);
+  display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--muted);
+  font-variant-numeric:tabular-nums;min-height:18px}
+.matrix div.on{background:var(--accent);color:var(--accent-text);border-color:transparent;font-weight:700}
+.matrix div.void{opacity:.25}
+@media (prefers-reduced-motion: no-preference){
+  .matrix div{transition:background-color .12s ease}
+}
+footer{color:var(--muted);font-size:13px;margin-top:18px}
+code{font-family:Consolas,"Courier New",monospace;font-size:.92em}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Orca echo 接続診断<span class="badge">開発用・読み取り専用</span></h1>
+  <p class="sub">Orca echo Configurator（非公式・KoiChem）の技術検証ページです。デバイスへ設定を書き込む機能はありません。キー入力の履歴は保存も送信もされません。</p>
+</header>
+
+<div class="grid">
+  <section class="card">
+    <h2>1. 接続</h2>
+    <p class="note" style="margin-top:0">接続方式を選んでから、デバイスを選んでください。公式Launcherは閉じておいてください（同時接続を避けるため）。</p>
+    <div class="btnrow" role="radiogroup" aria-label="接続方式">
+      <label class="radio"><input type="radio" name="transport" value="receiver" checked>レシーバー経由（Link mini-KM）</label>
+      <label class="radio"><input type="radio" name="transport" value="wired">有線USB</label>
+    </div>
+    <div class="btnrow">
+      <button id="connectBtn" class="primary">デバイスを選んで接続</button>
+      <button id="disconnectBtn" disabled>切断</button>
+    </div>
+    <table style="margin-top:10px">
+      <tr><td>WebHID</td><td id="envHid">確認中…</td></tr>
+      <tr><td>Document PiP（小窓）</td><td id="envPip">確認中…</td></tr>
+      <tr><td>デバイス</td><td id="devName" class="st-mut">未接続</td></tr>
+      <tr><td>VID : PID</td><td id="devIds" class="st-mut">—</td></tr>
+      <tr><td>設定用コレクション FF60:61</td><td id="devColl" class="st-mut">—</td></tr>
+      <tr><td>その他のコレクション</td><td id="devColls" class="st-mut">—</td></tr>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>2. 診断（読み取りのみ）</h2>
+    <ol class="steps" id="steps">
+      <li data-step="enum">HIDコレクション列挙（送信なし）</li>
+      <li data-step="b1">B1 レシーバー通信仕様（レシーバー時のみ）</li>
+      <li data-step="b2">B2 接続スロット確認（レシーバー時のみ）</li>
+      <li data-step="b3">B3 レシーバーFW版（レシーバー時のみ）</li>
+      <li data-step="proto">01 VIAプロトコル版</li>
+      <li data-step="fw">A1 本体FW版</li>
+      <li data-step="layers">11 レイヤー数</li>
+      <li data-step="spot">04 代表キーのキーコード取得</li>
+      <li data-step="keymap">12 全キーマップ取得（448位置）</li>
+      <li data-step="layer">A3 最上位レイヤー取得</li>
+      <li data-step="matrix">02 03 マトリクス状態取得</li>
+    </ol>
+    <div class="btnrow">
+      <button id="diagBtn" class="primary" disabled>診断を実行</button>
+      <button id="downloadBtn" disabled>診断結果を保存</button>
+    </div>
+    <p class="note">許可リストにある読み取りコマンドだけを、1件ずつ応答を確認しながら送ります。タイムアウトや想定外の応答があれば、その時点で停止します（自動再試行はしません）。</p>
+  </section>
+
+  <section class="card wide" id="liveCard">
+    <h2>3. ライブ表示テスト（レイヤー＋押下位置）</h2>
+    <div class="live-head">
+      <div id="layerBig">L–</div>
+      <div>
+        <div id="liveState" class="st-mut">● 停止中</div>
+        <div class="note" id="liveMeta">更新レート — / 最終受信 —</div>
+      </div>
+    </div>
+    <div class="matrix" id="matrix" aria-label="押下位置マトリクス"></div>
+    <div class="btnrow">
+      <button id="liveBtn" class="primary" disabled>ライブ開始</button>
+      <button id="pipBtn" disabled>小窓（PiP）で表示</button>
+    </div>
+    <p class="note">Fn1／Fn2／両押しでレイヤー表示が L1／L2／L3 に変わるか、押したキーの位置が光るかを確認してください。他のアプリに切り替えた状態でも更新が続くかが常時表示の要です。パスワード入力時はライブを停止してください。</p>
+  </section>
+
+  <section class="card wide">
+    <h2>ログ</h2>
+    <pre id="log"></pre>
+  </section>
+</div>
+
+<footer>
+  Unofficial keymap tool by KoiChem. Keychron / Orca echo は各権利者の商標です。本ページは公式製品・公式サポートとは関係ありません。<br>
+  診断結果の保存ファイルには、デバイス情報と診断コマンドの応答だけが含まれます（押下キーの履歴は含まれません）。
+</footer>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const logEl = $("log");
+const result = { startedAt: new Date().toISOString(), userAgent: navigator.userAgent,
+  transport: null, device: null, steps: {}, notes: [] };
+let device = null;
+let waiters = [];        // {match, resolve, reject, timer}
+let live = { running:false, timer:null, lastOk:0, count:0, windowStart:0, rate:0, layer:null };
+let sessionDead = false; // timeout後は再接続まで送信しない
+
+function log(msg){
+  const t = new Date().toLocaleTimeString("ja-JP",{hour12:false});
+  logEl.textContent += `[${t}] ${msg}\n`;
+  logEl.scrollTop = logEl.scrollHeight;
+}
+function hex(n,w){ return n.toString(16).toUpperCase().padStart(w||2,"0"); }
+function bytesHex(u8, max){ const a=[...u8.slice(0,max||32)]; return a.map(b=>hex(b)).join(" "); }
+function setStep(name, cls){
+  const li = document.querySelector(`li[data-step="${name}"]`);
+  if(li){ li.classList.remove("done","fail","run"); if(cls) li.classList.add(cls); }
+}
+function transport(){ return document.querySelector('input[name="transport"]:checked').value; }
+
+// ---- 環境確認 ----
+$("envHid").innerHTML = ("hid" in navigator)
+  ? '<span class="st-ok">対応</span>' : '<span class="st-bad">非対応（Chrome / Edge で開いてください）</span>';
+$("envPip").innerHTML = ("documentPictureInPicture" in window)
+  ? '<span class="st-ok">対応</span>' : '<span class="st-warn">非対応（通常ウィンドウ表示のみ）</span>';
+if(!("hid" in navigator)) $("connectBtn").disabled = true;
+
+// マトリクス表示（14列×4行、ゼロ位置は薄く）
+const VOID = new Set(["6,1","7,1","6,3","7,3","8,3"]);
+const cells = [];
+for(let r=0;r<4;r++) for(let c=0;c<14;c++){
+  const d=document.createElement("div");
+  d.textContent = c+","+r;
+  if(VOID.has(c+","+r)) d.className="void";
+  $("matrix").appendChild(d); cells.push(d);
+}
+function showMatrix(pressed){ // pressed: Set of "col,row"
+  cells.forEach((d,i)=>{ const c=i%14, r=(i/14)|0;
+    d.classList.toggle("on", pressed.has(c+","+r)); });
+}
+
+// ---- WebHID 送受信（許可リスト・単一リクエスト・応答照合）----
+function onReport(e){
+  const data = new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength);
+  if(data[0]===0xBC){ log("通知 BC（レシーバー状態変化）: "+bytesHex(data,8)); result.notes.push("BC notification"); }
+  if(data[0]===0xA3 && live.running){ updateLayer(data[1]); }
+  for(let i=0;i<waiters.length;i++){
+    if(waiters[i].match(data)){
+      const w=waiters.splice(i,1)[0]; clearTimeout(w.timer); w.resolve(data); return;
+    }
+  }
+  if(data[0]!==0xA3 && data[0]!==0xBC) log("未照合の受信: "+bytesHex(data,8));
+}
+async function sendAndWait(payload, match, label, timeoutMs){
+  if(sessionDead) throw new Error("セッション停止中（再接続してください）");
+  if(waiters.length) throw new Error("前のリクエストが未完了です");
+  const buf = new Uint8Array(32); buf.set(payload.slice(0,32));
+  const p = new Promise((resolve,reject)=>{
+    const w={match,resolve,reject,timer:setTimeout(()=>{
+      waiters = waiters.filter(x=>x!==w); sessionDead = true;
+      reject(new Error(label+" タイムアウト（セッションを停止しました）"));
+    }, timeoutMs||1500)};
+    waiters.push(w);
+  });
+  log("送信 "+label+": "+bytesHex(buf,8));
+  await device.sendReport(0, buf);
+  const data = await p;
+  log("受信 "+label+": "+bytesHex(data,16));
+  return data;
+}
+const isCmd = c => d => d[0]===c;
+
+// ---- 接続 ----
+$("connectBtn").addEventListener("click", async ()=>{
+  try{
+    const devices = await navigator.hid.requestDevice({filters:[{vendorId:0x3434}]});
+    if(!devices.length){ log("デバイスが選択されませんでした"); return; }
+    device = devices[0];
+    if(!device.opened) await device.open();
+    device.addEventListener("inputreport", onReport);
+    sessionDead = false;
+    result.transport = transport();
+    const colls = device.collections.map(c=>hex(c.usagePage,4)+":"+hex(c.usage,2));
+    const hasFF60 = device.collections.some(c=>c.usagePage===0xFF60 && c.usage===0x61);
+    result.device = { productName:device.productName, vendorId:hex(device.vendorId,4),
+      productId:hex(device.productId,4), collections:colls, hasFF60 };
+    $("devName").textContent = device.productName || "(名称なし)";
+    $("devName").className = "";
+    $("devIds").textContent = hex(device.vendorId,4)+" : "+hex(device.productId,4);
+    $("devIds").className = "";
+    $("devColl").innerHTML = hasFF60 ? '<span class="st-ok">あり</span>'
+      : '<span class="st-bad">なし（診断コマンドは送りません）</span>';
+    $("devColls").textContent = colls.join("  ");
+    $("devColls").className = "";
+    setStep("enum","done");
+    log(`接続: ${device.productName} VID:PID=${hex(device.vendorId,4)}:${hex(device.productId,4)} collections=${colls.join(",")}`);
+    $("diagBtn").disabled = !hasFF60;
+    $("liveBtn").disabled = !hasFF60;
+    $("disconnectBtn").disabled = false;
+    $("downloadBtn").disabled = false;
+  }catch(err){ log("接続エラー: "+err.message); }
+});
+$("disconnectBtn").addEventListener("click", async ()=>{
+  stopLive();
+  if(device){ device.removeEventListener("inputreport", onReport);
+    try{ await device.close(); }catch(e){} }
+  device=null; waiters=[]; sessionDead=false;
+  $("devName").textContent="未接続"; $("devName").className="st-mut";
+  $("diagBtn").disabled=true; $("liveBtn").disabled=true; $("disconnectBtn").disabled=true;
+  log("切断しました");
+});
+navigator.hid && navigator.hid.addEventListener("disconnect", e=>{
+  if(device && e.device===device){ log("デバイスが切断されました"); stopLive(); }
+});
+
+// ---- 診断 ----
+async function step(name, fn){
+  setStep(name,"run");
+  try{ const v = await fn(); result.steps[name]={ok:true,value:v}; setStep(name,"done"); return v; }
+  catch(err){ result.steps[name]={ok:false,error:err.message}; setStep(name,"fail");
+    log("✗ "+name+": "+err.message); throw err; }
+}
+$("diagBtn").addEventListener("click", async ()=>{
+  $("diagBtn").disabled = true;
+  const recv = transport()==="receiver";
+  result.transport = transport();
+  try{
+    if(recv){
+      await step("b1", async ()=>{
+        const d = await sendAndWait([0xB1], isCmd(0xB1), "B1");
+        return { raw:bytesHex(d), protocolLE16:d[1]|(d[2]<<8), features:bytesHex(d.slice(3,5)) };
+      });
+      await step("b2", async ()=>{
+        const d = await sendAndWait([0xB2], isCmd(0xB2), "B2");
+        const slots=[];
+        for(const off of [2,7,12]){
+          const be = (d[off]<<8)|d[off+1], bePid=(d[off+2]<<8)|d[off+3];
+          const le = d[off]|(d[off+1]<<8), lePid=d[off+2]|(d[off+3]<<8);
+          slots.push({offset:off, raw:bytesHex(d.slice(off,off+5)),
+            be:hex(be,4)+":"+hex(bePid,4), le:hex(le,4)+":"+hex(lePid,4), status:d[off+4]});
+        }
+        log("B2 スロット: "+JSON.stringify(slots));
+        return { raw:bytesHex(d), slots };
+      });
+      await step("b3", async ()=>{
+        const d = await sendAndWait([0xB3], isCmd(0xB3), "B3");
+        const s = new TextDecoder().decode(d.slice(1)).split("\0")[0];
+        return { raw:bytesHex(d), firmware:s };
+      });
+    } else { ["b1","b2","b3"].forEach(n=>setStep(n,"")); log("有線接続のため B1〜B3 はスキップ"); }
+
+    await step("proto", async ()=>{
+      const d = await sendAndWait([0x01], isCmd(0x01), "01");
+      return { raw:bytesHex(d,4), version:(d[1]<<8)|d[2] };
+    });
+    await step("fw", async ()=>{
+      const d = await sendAndWait([0xA1], isCmd(0xA1), "A1");
+      const s = new TextDecoder().decode(d.slice(1)).split("\0")[0];
+      return { raw:bytesHex(d), firmware:s };
+    });
+    const layerCount = await step("layers", async ()=>{
+      const d = await sendAndWait([0x11], isCmd(0x11), "11");
+      return d[1];
+    });
+    await step("spot", async ()=>{
+      // 代表位置: L0 の Esc(0,0) / Fn1(6,2) / Fn2(4,3) / Space(5,3)
+      const spots=[[0,0,0],[0,2,6],[0,3,4],[0,3,5]]; const out=[];
+      for(const [layer,row,col] of spots){
+        const d = await sendAndWait([0x04,layer,row,col],
+          x=>x[0]===0x04&&x[1]===layer&&x[2]===row&&x[3]===col, "04");
+        out.push({layer,row,col,keycode:(d[4]<<8)|d[5]});
+      }
+      log("代表キー: "+JSON.stringify(out));
+      return out;
+    });
+    await step("keymap", async ()=>{
+      const total = layerCount*56*2, buf = new Uint8Array(total);
+      for(let off=0; off<total; off+=28){
+        const size = Math.min(28, total-off);
+        const d = await sendAndWait([0x12,(off>>8)&0xFF,off&0xFF,size],
+          x=>x[0]===0x12&&x[1]===((off>>8)&0xFF)&&x[2]===(off&0xFF)&&x[3]===size, "12@"+off);
+        buf.set(d.slice(4,4+size), off);
+      }
+      const layers=[];
+      for(let l=0;l<layerCount;l++){
+        let nz=0,trns=0; const vals=[];
+        for(let i=0;i<56;i++){ const v=(buf[(l*56+i)*2]<<8)|buf[(l*56+i)*2+1];
+          vals.push(v); if(v!==0)nz++; if(v===1)trns++; }
+        layers.push({layer:l,nonZero:nz,trns,values:vals});
+      }
+      log("キーマップ取得: "+layers.map(l=>`L${l.layer} 非ゼロ${l.nonZero}/TRNS${l.trns}`).join(", "));
+      return { bytes:total, layers };
+    });
+    await step("layer", async ()=>{
+      const d = await sendAndWait([0xA3], isCmd(0xA3), "A3");
+      updateLayer(d[1]);
+      return d[1];
+    });
+    await step("matrix", async ()=>{
+      const d = await sendAndWait([0x02,0x03,0],
+        x=>x[0]===0x02&&x[1]===0x03, "02 03");
+      const pressed = decodeMatrix(d);
+      showMatrix(pressed);
+      return { pressedCount:pressed.size }; // 押下位置そのものは保存しない
+    });
+    log("診断完了");
+  }catch(err){
+    log("診断を停止しました: "+err.message);
+  }finally{ $("diagBtn").disabled = !device; }
+});
+
+function decodeMatrix(d){
+  // 応答: [02][03][offset][行データ…] 各行 ceil(14/8)=2バイト、上位バイトが上位列
+  const pressed = new Set();
+  const bytesPerRow = 2;
+  for(let r=0;r<4;r++){
+    const hi=d[3+r*bytesPerRow], lo=d[4+r*bytesPerRow];
+    const bits=(hi<<8)|lo;
+    for(let c=0;c<14;c++) if(bits & (1<<(13-c))) pressed.add(c+","+r);
+  }
+  return pressed;
+}
+
+// ---- ライブ表示 ----
+function updateLayer(n){
+  live.layer=n; live.lastOk=performance.now();
+  $("layerBig").textContent = "L"+n;
+}
+async function liveTick(){
+  if(!live.running) return;
+  const t0=performance.now();
+  try{
+    const d = await sendAndWait([0xA3], isCmd(0xA3), "A3", 800);
+    updateLayer(d[1]);
+    const m = await sendAndWait([0x02,0x03,0], x=>x[0]===0x02&&x[1]===0x03, "02 03", 800);
+    showMatrix(decodeMatrix(m));
+    live.lastOk=performance.now(); live.count++;
+    if(t0-live.windowStart>=1000){
+      live.rate = Math.round(live.count*1000/(t0-live.windowStart));
+      live.count=0; live.windowStart=t0;
+    }
+    $("liveState").innerHTML='<span class="st-ok">● LIVE</span>';
+    $("liveMeta").textContent=`更新レート 約${live.rate}Hz / 最終受信 ${new Date().toLocaleTimeString("ja-JP",{hour12:false})}`;
+  }catch(err){
+    $("liveState").innerHTML='<span class="st-bad">● 更新停止（'+err.message+'）</span>';
+    showMatrix(new Set());
+    stopLive(true);
+    return;
+  }
+  live.timer=setTimeout(liveTick, 50); // 応答同期＋50ms間隔（実測で調整）
+}
+function stopLive(keepState){
+  live.running=false;
+  if(live.timer) clearTimeout(live.timer);
+  $("liveBtn").textContent="ライブ開始";
+  if(!keepState){ $("liveState").innerHTML='<span class="st-mut">● 停止中</span>'; showMatrix(new Set()); }
+}
+$("liveBtn").addEventListener("click", ()=>{
+  if(live.running){ stopLive(); log("ライブ停止"); return; }
+  if(!device) return;
+  live.running=true; live.count=0; live.windowStart=performance.now(); live.rate=0;
+  $("liveBtn").textContent="一時停止";
+  $("pipBtn").disabled = !("documentPictureInPicture" in window);
+  log("ライブ開始");
+  liveTick();
+});
+setInterval(()=>{ // 古い情報を現在として表示しない
+  if(live.running && performance.now()-live.lastOk>500){
+    $("liveState").innerHTML='<span class="st-warn">● 更新遅延</span>';
+  }
+},250);
+
+// ---- PiP小窓 ----
+$("pipBtn").addEventListener("click", async ()=>{
+  try{
+    const pip = await documentPictureInPicture.requestWindow({width:640,height:360});
+    const style = document.createElement("style");
+    style.textContent = [...document.styleSheets[0].cssRules].map(r=>r.cssText).join("\n");
+    pip.document.head.appendChild(style);
+    pip.document.body.style.margin="0";
+    const card = $("liveCard");
+    const placeholder = document.createComment("liveCard");
+    card.parentNode.insertBefore(placeholder, card);
+    pip.document.body.appendChild(card);
+    pip.addEventListener("pagehide", ()=>{
+      placeholder.parentNode.insertBefore(card, placeholder);
+      placeholder.remove();
+    });
+    log("PiP小窓を開きました");
+  }catch(err){ log("PiPエラー: "+err.message); }
+});
+
+// ---- 結果保存 ----
+$("downloadBtn").addEventListener("click", ()=>{
+  const blob = new Blob([JSON.stringify(result,null,2)],{type:"application/json"});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download="orca-echo-diagnostic-"+new Date().toISOString().slice(0,19).replace(/[:T]/g,"-")+".json";
+  a.click(); URL.revokeObjectURL(a.href);
+});
+log("ページ読み込み完了。接続方式を選んでデバイスを選んでください。");
+</script>
+</body>
+</html>
