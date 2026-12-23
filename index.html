@@ -373,7 +373,7 @@ function decodeMatrix(d){
   for(let r=0;r<4;r++){
     const hi=d[3+r*bytesPerRow], lo=d[4+r*bytesPerRow];
     const bits=(hi<<8)|lo;
-    for(let c=0;c<14;c++) if(bits & (1<<(13-c))) pressed.add(c+","+r);
+    for(let c=0;c<14;c++) if(bits & (1<<c)) pressed.add(c+","+r); // 実測: ビット位置=列番号（2026-12-23 Fn1/Fn2同時押しで確認）
   }
   return pressed;
 }
@@ -429,7 +429,9 @@ setInterval(()=>{ // 古い情報を現在として表示しない
 
 // ---- PiP小窓 ----
 $("pipBtn").addEventListener("click", async ()=>{
+  log("小窓ボタンが押されました（PiP対応: "+("documentPictureInPicture" in window)+"）");
   try{
+    if(!("documentPictureInPicture" in window)) throw new Error("このブラウザはDocument PiP非対応です");
     const pip = await documentPictureInPicture.requestWindow({width:640,height:360});
     const style = document.createElement("style");
     style.textContent = [...document.styleSheets[0].cssRules].map(r=>r.cssText).join("\n");
@@ -444,7 +446,25 @@ $("pipBtn").addEventListener("click", async ()=>{
       placeholder.remove();
     });
     log("PiP小窓を開きました");
-  }catch(err){ log("PiPエラー: "+err.message); }
+  }catch(err){
+    log("PiPエラー: "+err.name+" "+err.message+" → 通常の別ウィンドウで開きます");
+    const w = window.open("", "orca-live", "width=680,height=420");
+    if(!w){ log("別ウィンドウも開けませんでした（ポップアップブロックを確認してください）"); return; }
+    const style = document.createElement("style");
+    style.textContent = [...document.styleSheets[0].cssRules].map(r=>r.cssText).join("\n");
+    w.document.head.appendChild(style);
+    w.document.title = "Orca echo ライブ表示";
+    w.document.body.style.margin="0";
+    const card = $("liveCard");
+    const placeholder = document.createComment("liveCard");
+    card.parentNode.insertBefore(placeholder, card);
+    w.document.body.appendChild(card);
+    w.addEventListener("pagehide", ()=>{
+      placeholder.parentNode.insertBefore(card, placeholder);
+      placeholder.remove();
+    });
+    log("別ウィンドウを開きました（最前面固定はPowerToys Always On Top等で）");
+  }
 });
 
 // ---- 結果保存 ----
