@@ -114,6 +114,7 @@ code{font-family:Consolas,"Courier New",monospace;font-size:.92em}
       <button id="connectBtn" class="primary">デバイスを選んで接続</button>
       <button id="disconnectBtn" disabled>切断</button>
     </div>
+    <div id="connectNote" class="note" role="status" aria-live="polite"></div>
     <table style="margin-top:10px">
       <tr><td>WebHID</td><td id="envHid">確認中…</td></tr>
       <tr><td>Document PiP（小窓）</td><td id="envPip">確認中…</td></tr>
@@ -254,10 +255,13 @@ const COMMANDS=new Map([
          private:true}], // Never log matrix bytes, even when a caller forgets quiet.
 ]);
 const PROBES=[0xB1,0xB2,0xB3,0x01,0xA1,0x11];
+const receiverFilter={vendorId:0x3434,productId:0xd003,usagePage:0xff60,usage:0x61};
+const isReceiver=d=>d.vendorId===receiverFilter.vendorId&&d.productId===receiverFilter.productId;
+const isSettings=c=>c.usagePage===receiverFilter.usagePage&&c.usage===receiverFilter.usage;
 function supportsReceiver(d,t){
   const report32=list=>list?.some(r=>r.reportId===0&&r.items?.reduce((n,i)=>n+i.reportSize*i.reportCount,0)===256);
-  return t==='receiver'&&d.vendorId===0x3434&&d.productId===0xd003&&d.collections.some(c=>
-    c.usagePage===0xff60&&c.usage===0x61&&report32(c.inputReports)&&report32(c.outputReports));
+  return t==='receiver'&&isReceiver(d)&&d.collections.some(c=>
+    isSettings(c)&&report32(c.inputReports)&&report32(c.outputReports));
 }
 function active(op){return !!op&&busy===op&&session===op.s&&!op.s.dead}
 function guard(op){if(!active(op)) throw new Error('操作は終了しました')}
@@ -346,13 +350,19 @@ function syncControls(){
   const enabled=session?.allowed&&!session.dead&&session.device.opened&&!changing;
   document.querySelectorAll('input[name="transport"]').forEach(r=>{r.disabled=changing||!!session});
   $('connectBtn').disabled=changing||!navigator.hid;
-  $('disconnectBtn').disabled=changing||!session;
+  $('disconnectBtn').disabled=changing||(!session&&!result.devices?.length);
   $('diagBtn').disabled=!enabled||!!busy;
   $('useSnapshot').disabled=!enabled||!session?.diagnosed||!!busy;
   el.liveBtn.disabled=!enabled||!session?.diagnosed||!!(busy&&(busy.kind!=='live'||busy.stopping));
-  $('downloadBtn').disabled=changing||!session||!!(busy&&busy.kind==='diag');
+  $('downloadBtn').disabled=changing||(!session&&!result.devices?.length)||!!(busy&&busy.kind==='diag');
+}
+function connectionNote(text='',retry=false){
+  $('connectNote').textContent=text;
+  $('connectBtn').textContent=retry?'設定用の接続を選び直す':'デバイスを選んで接続';
+  if(text)log(text);
 }
 function clearDevice(){
+  connectionNote();
   for(const id of ['devName','devIds','devColl','devColls']){
     $(id).textContent=id==='devName'?'未接続':'—';$(id).className='st-mut';
   }
@@ -367,35 +377,74 @@ function detach(s){
 async function closeOwned(s){
   if(s?.ownedOpen&&s.device.opened)await s.device.close();
 }
+// The chooser can return several HIDDevice interfaces for one physical receiver.
+// This decision only uses this explicit selection; never widen the chooser or
+// consult previously granted devices as a fallback.
+function chooseInterface(devices,t){
+  if(t!=='receiver')return {note:'有線USBは機器情報のみ表示します。設定通信は開始していません。'};
+  const valid=devices.filter(d=>supportsReceiver(d,t));
+  if(valid.length===1)return {device:valid[0]};
+  if(valid.length>1)return {note:'設定用の接続が複数見つかりました。1台のレシーバーだけを接続して選び直してください。'};
+  if(!devices.some(isReceiver))return {note:'選択した機器は対象外です。Link mini-KM レシーバーを選び直してください。'};
+  if(devices.some(d=>isReceiver(d)&&d.collections.some(isSettings)))
+    return {note:'設定用の接続はありますが、対応するレポート形式（入出力ともID 0・32バイト）ではありません。設定通信は開始していません。'};
+  if(devices.every(d=>isReceiver(d)&&d.collections.length&&d.collections.every(c=>c.usagePage===0x000c&&c.usage===0x01)))
+    return {note:'レシーバーは見つかりました。メディア操作用の接続だけが見えているため、設定通信は開始していません。'};
+  return {note:'設定用の接続が見つかりません。設定通信は開始していません。'};
+}
+function showDevices(devices,t,selected){
+  const infos=devices.map(d=>({productName:d.productName,vendorId:hex(d.vendorId,4),productId:hex(d.productId,4),
+    collections:d.collections.map(c=>hex(c.usagePage,4)+':'+hex(c.usage)),hasFF60:d.collections.some(isSettings)}));
+  result.transport=t;
+  // Keep the legacy single-device shape for verified diagnostics or a single enumeration.
+  result.device=selected?infos[devices.indexOf(selected)]:infos.length===1?infos[0]:null;
+  result.devices=infos;
+  const shown=selected?[result.device]:infos;
+  const unique=values=>[...new Set(values)].join(' / ');
+  $('devName').textContent=unique(shown.map(d=>d.productName||'(名称なし)'));
+  $('devIds').textContent=unique(shown.map(d=>d.vendorId+' : '+d.productId));
+  $('devColl').textContent=shown.some(d=>d.hasFF60)?'あり':'なし';
+  $('devColls').textContent=unique(shown.flatMap(d=>d.collections).filter(v=>v!=='FF60:61'))||'—';
+  setStep('enum','done');
+}
 $('connectBtn').addEventListener('click',async()=>{
   if(changing||!navigator.hid)return;
   const t=transport();changing=true;syncControls();
   let next=null;
   try{
-    const [dev]=await navigator.hid.requestDevice({filters:[{vendorId:0x3434}]});
-    if(!dev){log('デバイスが選択されませんでした');return}
+    let devices;
+    try{
+      devices=await navigator.hid.requestDevice({filters:[t==='receiver'?receiverFilter:{vendorId:0x3434}]});
+    }catch(err){
+      if(err.name!=='NotFoundError'&&err.name!=='AbortError'){
+        connectionNote('選択画面を開けませんでした。ブラウザーの権限を確認してください。',t==='receiver');return;
+      }
+      devices=[];
+    }
+    if(!devices.length){connectionNote('デバイスが選択されませんでした。現在の接続は変更していません。',t==='receiver');return}
+    const choice=chooseInterface(devices,t),dev=choice.device;
     const prev=session;detach(prev);await closeOwned(prev);
-    next=new Session(dev,t);session=next;result=freshResult();resetLive('● 停止中');
-    const colls=dev.collections.map(c=>hex(c.usagePage,4)+':'+hex(c.usage));
-    const hasFF60=dev.collections.some(c=>c.usagePage===0xff60&&c.usage===0x61);
-    result.transport=t;result.device={productName:dev.productName,vendorId:hex(dev.vendorId,4),
-      productId:hex(dev.productId,4),collections:colls,hasFF60};
-    $('devName').textContent=dev.productName||'(名称なし)';$('devIds').textContent=hex(dev.vendorId,4)+' : '+hex(dev.productId,4);
-    $('devColl').textContent=hasFF60?'あり':'なし';$('devColls').textContent=colls.join('  ');
-    setStep('enum','done');
-    if(!next.allowed){log('列挙のみ：未検証の接続方式・機種・レポート形式です。通信は行いません。');return}
+    result=freshResult();clearDevice();resetLive('● 未接続');showDevices(devices,t,dev);
+    if(!dev){connectionNote(choice.note,t==='receiver');return}
+    next=new Session(dev,t);session=next;
     if(!dev.opened){await dev.open();next.ownedOpen=true}
     if(session!==next||next.dead){await closeOwned(next);return}
-    dev.addEventListener('inputreport',next.onReport);log('レシーバー接続。診断で本体を確認してください。');
-  }catch(err){if(!next||session===next){next?.kill('接続失敗');log('接続エラー: '+err.message)}}
+    dev.addEventListener('inputreport',next.onReport);resetLive('● 停止中');
+    connectionNote('レシーバー接続。診断で本体を確認してください。');
+  }catch(err){if(!next||session===next){next?.kill('接続失敗');connectionNote('接続エラー: '+err.message,t==='receiver')}}
   finally{changing=false;syncControls()}
 });
 $('disconnectBtn').addEventListener('click',async()=>{
-  if(changing||!session)return;
-  changing=true;const s=session;detach(s);
+  if(changing||(!session&&!result.devices?.length))return;
+  changing=true;const s=session;
+  if(s)detach(s);
+  else{result=freshResult();clearDevice();syncControls()}
   try{await closeOwned(s);log('切断しました')}catch(_){log('切断処理に失敗。接続状態を確認してください')}
   finally{changing=false;syncControls()}
 });
+document.querySelectorAll('input[name="transport"]').forEach(r=>r.addEventListener('change',()=>{
+  if(!changing&&!session)connectionNote();
+}));
 navigator.hid?.addEventListener('disconnect',e=>{
   if(session&&e.device===session.device){detach(session);log('デバイスが切断されました')}
 });

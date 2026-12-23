@@ -182,3 +182,65 @@ test('editor receives only copied, validated keymap; editing adds zero HID repor
   await a.live();await tick();await a.click('useSnapshot');assert.equal(imports.length,1);
   await a.hid.fire('disconnect',{device:d});await a.click('useSnapshot');assert.equal(imports.length,1);
 });
+
+// Scripted chooser responses exercise the same button handlers as a user click.
+// Record open() calls, not only opened (opening and then closing is also a failure).
+const mediaOnly=()=>({usagePage:0x000c,usage:1,inputReports:[],outputReports:[]});
+function observedDevice(extra){
+  const d=new Device(extra);d.opens=0;
+  d.open=async()=>{d.opens++;d.opened=true};return d;
+}
+function replyToChooser(a,answer){
+  const options=[];a.hid.requestDevice=async opts=>{options.push(JSON.parse(JSON.stringify(opts)));if(answer instanceof Error)throw answer;return answer};
+  a.hid.getDevices=()=>assert.fail('Do not search for another permission/device automatically.');
+  return options;
+}
+for(const first of ['media','settings']){
+  test('connect chooser '+first+' first opens ONLY the verified settings interface',async()=>{
+    const a=app(),media=observedDevice({collections:[mediaOnly()]}),cfg=observedDevice({});
+    const seen=replyToChooser(a,first==='media'?[media,cfg]:[cfg,media]);await a.click('connectBtn');
+    assert.equal(cfg.opens,1);assert.equal(media.opens,0);assert.equal(a.read('session.device'),cfg);
+    assert.deepEqual(seen,[{filters:[{vendorId:0x3434,productId:0xd003,usagePage:0xff60,usage:0x61}]}]);
+    assert.equal(cfg.sends.length,0,'selection alone must not probe');await a.click('diagBtn');
+    assert.equal(a.result().steps.keymap.value.bytes,896);assert.equal(media.sends.length,0);
+  });
+}
+for(const [name,choices,expect] of [
+  ['media only',()=>[observedDevice({collections:[mediaOnly()]})],/レシーバーは見つかりました。メディア操作用の接続だけが見えているため、設定通信は開始していません。/],
+  ['incorrect input ID',()=>{const c=collection();c.inputReports[0].reportId=1;return [observedDevice({collections:[c]})]},/形式/],
+  ['incorrect output size',()=>{const c=collection();c.outputReports[0].items[0].reportCount=31;return [observedDevice({collections:[c]})]},/形式/],
+  ['input and output on different collections',()=>[observedDevice({collections:[{...collection(),inputReports:[]},{...collection(),outputReports:[]}]})],/形式/],
+  ['two valid interfaces',()=>[observedDevice({}),observedDevice({})],/複数/],
+  ['empty result',()=>[],/選択されませんでした/],
+  ['wrong PID with correct reports',()=>[observedDevice({productId:0x048d})],/対象外/],
+  ['unidentified usage alongside media',()=>[observedDevice({collections:[mediaOnly(),{...mediaOnly(),usagePage:0xff78}]})],/設定用の接続が見つかりません/],
+]){
+  test('no new communication or selectable session: '+name,async()=>{
+    const a=app(),ds=choices();replyToChooser(a,ds);await a.click('connectBtn');
+    assert.match(a.elem('connectNote').textContent,expect);assert.equal(a.read('session'),null);
+    assert.match(a.elem('connectBtn').textContent,/選び直す/);
+    assert.equal(a.elem('connectBtn').disabled,false);assert.equal(a.elem('diagBtn').disabled,true);
+    await a.click('diagBtn');await a.live();for(const d of ds){assert.equal(d.opens,0);assert.equal(d.sends.length,0)}
+  });
+}
+test('cancel or picker access failure preserves current session and labels them differently',async()=>{
+  const a=app(),old=await a.connect();for(const ans of [[],Object.assign(Error('cancel'),{name:'NotFoundError'}),Object.assign(Error('denied'),{name:'SecurityError'})]){
+    replyToChooser(a,ans);await a.click('connectBtn');assert.equal(a.read('session.device'),old);
+    assert.match(a.elem('connectNote').textContent,ans.name==='SecurityError'?/選択画面を開けませんでした/:/選択されませんでした/);
+    assert.equal(old.sends.length,0);
+  }
+});
+test('failed selection never falls back to a previously opened session; retry consumes a new selection',async()=>{
+  const a=app(),old=await a.connect(),m=observedDevice({collections:[mediaOnly()]});
+  replyToChooser(a,[m]);await a.click('connectBtn');assert.equal(old.opened,false);await a.click('diagBtn');assert.equal(old.sends.length,0);
+  const cfg=observedDevice({});replyToChooser(a,[m,cfg]);await a.click('connectBtn');
+  assert.equal(a.read('session.device'),cfg);assert.equal(m.opens,0);assert.equal(cfg.opens,1);assert.equal(cfg.sends.length,0);
+});
+test('wired enumerates every chosen interface without opening even a receiver-shaped object',async()=>{
+  const a=app(),m=observedDevice({collections:[mediaOnly()]}),cfg=observedDevice({});
+  const seen=replyToChooser(a,[m,cfg]);await a.connect(m,'wired');
+  assert.deepEqual(seen,[{filters:[{vendorId:0x3434}]}]);assert.equal(a.result().devices.length,2);
+  assert.match(a.elem('connectNote').textContent,/機器情報のみ/);await a.click('diagBtn');await a.live();
+  for(const d of [m,cfg]){assert.equal(d.opens,0);assert.equal(d.sends.length,0)}
+  assert.equal(a.elem('downloadBtn').disabled,false);
+});
