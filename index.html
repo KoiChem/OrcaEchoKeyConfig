@@ -154,6 +154,7 @@ code{font-family:Consolas,"Courier New",monospace;font-size:.92em}
 "use strict";
 const $ = id => document.getElementById(id);
 const logEl = $("log");
+const el = {}; ["layerBig","liveState","liveMeta","liveBtn","pipBtn","winBtn","liveCard","matrix"].forEach(id=>el[id]=$(id));
 const result = { startedAt: new Date().toISOString(), userAgent: navigator.userAgent,
   transport: null, device: null, steps: {}, notes: [] };
 let device = null;
@@ -254,7 +255,7 @@ $("connectBtn").addEventListener("click", async ()=>{
     setStep("enum","done");
     log(`接続: ${device.productName} VID:PID=${hex(device.vendorId,4)}:${hex(device.productId,4)} collections=${colls.join(",")}`);
     $("diagBtn").disabled = !hasFF60;
-    $("liveBtn").disabled = !hasFF60;
+    el.liveBtn.disabled = !hasFF60;
     $("disconnectBtn").disabled = false;
     $("downloadBtn").disabled = false;
   }catch(err){ log("接続エラー: "+err.message); }
@@ -265,7 +266,7 @@ $("disconnectBtn").addEventListener("click", async ()=>{
     try{ await device.close(); }catch(e){} }
   device=null; waiters=[]; sessionDead=false;
   $("devName").textContent="未接続"; $("devName").className="st-mut";
-  $("diagBtn").disabled=true; $("liveBtn").disabled=true; $("disconnectBtn").disabled=true;
+  $("diagBtn").disabled=true; el.liveBtn.disabled=true; $("disconnectBtn").disabled=true;
   log("切断しました");
 });
 navigator.hid && navigator.hid.addEventListener("disconnect", e=>{
@@ -383,7 +384,7 @@ function decodeMatrix(d){
 // ---- ライブ表示 ----
 function updateLayer(n){
   live.layer=n; live.lastOk=performance.now();
-  $("layerBig").textContent = "L"+n;
+  el.layerBig.textContent = "L"+n;
 }
 async function liveTick(){
   if(!live.running) return;
@@ -398,10 +399,10 @@ async function liveTick(){
       live.rate = Math.round(live.count*1000/(t0-live.windowStart));
       live.count=0; live.windowStart=t0;
     }
-    $("liveState").innerHTML='<span class="st-ok">● LIVE</span>';
-    $("liveMeta").textContent=`更新レート 約${live.rate}Hz / 最終受信 ${new Date().toLocaleTimeString("ja-JP",{hour12:false})}`;
+    el.liveState.innerHTML='<span class="st-ok">● LIVE</span>';
+    el.liveMeta.textContent=`更新レート 約${live.rate}Hz / 最終受信 ${new Date().toLocaleTimeString("ja-JP",{hour12:false})}`;
   }catch(err){
-    $("liveState").innerHTML='<span class="st-bad">● 更新停止（'+err.message+'）</span>';
+    el.liveState.innerHTML='<span class="st-bad">● 更新停止（'+err.message+'）</span>';
     showMatrix(new Set());
     stopLive(true);
     return;
@@ -411,27 +412,27 @@ async function liveTick(){
 function stopLive(keepState){
   live.running=false;
   if(live.timer) clearTimeout(live.timer);
-  $("liveBtn").textContent="ライブ開始";
-  if(!keepState){ $("liveState").innerHTML='<span class="st-mut">● 停止中</span>'; showMatrix(new Set()); }
+  el.liveBtn.textContent="ライブ開始";
+  if(!keepState){ el.liveState.innerHTML='<span class="st-mut">● 停止中</span>'; showMatrix(new Set()); }
 }
-$("liveBtn").addEventListener("click", ()=>{
+el.liveBtn.addEventListener("click", ()=>{
   if(live.running){ stopLive(); log("ライブ停止"); return; }
   if(!device) return;
   live.running=true; live.count=0; live.windowStart=performance.now(); live.rate=0;
-  $("liveBtn").textContent="一時停止";
-  $("pipBtn").disabled = !("documentPictureInPicture" in window);
-  $("winBtn").disabled = false;
+  el.liveBtn.textContent="一時停止";
+  el.pipBtn.disabled = !("documentPictureInPicture" in window);
+  el.winBtn.disabled = false;
   log("ライブ開始");
   liveTick();
 });
 setInterval(()=>{ // 古い情報を現在として表示しない
   if(live.running && performance.now()-live.lastOk>500){
-    $("liveState").innerHTML='<span class="st-warn">● 更新遅延</span>';
+    el.liveState.innerHTML='<span class="st-warn">● 更新遅延</span>';
   }
 },250);
 
 // ---- PiP小窓 ----
-$("pipBtn").addEventListener("click", async ()=>{
+el.pipBtn.addEventListener("click", async ()=>{
   log("小窓ボタンが押されました（PiP対応: "+("documentPictureInPicture" in window)+"）");
   if(pipWindow && !pipWindow.closed){ pipWindow.focus(); log("小窓は既に開いています（前面に出しました）"); return; }
   try{
@@ -441,7 +442,7 @@ $("pipBtn").addEventListener("click", async ()=>{
     style.textContent = [...document.styleSheets[0].cssRules].map(r=>r.cssText).join("\n");
     pip.document.head.appendChild(style);
     pip.document.body.style.margin="0";
-    const card = $("liveCard");
+    const card = el.liveCard;
     const placeholder = document.createComment("liveCard");
     card.parentNode.insertBefore(placeholder, card);
     pip.document.body.appendChild(card);
@@ -459,7 +460,7 @@ $("pipBtn").addEventListener("click", async ()=>{
     w.document.head.appendChild(style);
     w.document.title = "Orca echo ライブ表示";
     w.document.body.style.margin="0";
-    const card = $("liveCard");
+    const card = el.liveCard;
     const placeholder = document.createComment("liveCard");
     card.parentNode.insertBefore(placeholder, card);
     w.document.body.appendChild(card);
@@ -473,7 +474,7 @@ $("pipBtn").addEventListener("click", async ()=>{
 
 
 // ---- 別ウィンドウ（クリックと同期して開く）----
-$("winBtn").addEventListener("click", ()=>{
+el.winBtn.addEventListener("click", ()=>{
   const w = window.open("", "orca-live", "width=680,height=460");
   if(!w){ log("別ウィンドウを開けませんでした（ポップアップブロックを確認してください）"); return; }
   const style = document.createElement("style");
@@ -481,7 +482,7 @@ $("winBtn").addEventListener("click", ()=>{
   w.document.head.appendChild(style);
   w.document.title = "Orca echo ライブ表示";
   w.document.body.style.margin="0";
-  const card = $("liveCard");
+  const card = el.liveCard;
   const placeholder = document.createComment("liveCard");
   card.parentNode.insertBefore(placeholder, card);
   w.document.body.appendChild(card);
