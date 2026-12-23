@@ -165,10 +165,10 @@ const logEl = $("log");
 const el = {}; ["layerBig","liveState","liveMeta","liveBtn","pipBtn","winBtn","liveCard","matrix"].forEach(id=>el[id]=$(id));
 const result = { startedAt: new Date().toISOString(), userAgent: navigator.userAgent,
   transport: null, device: null, steps: {}, notes: [] };
-let device = null;
-let waiters = [];        // {match, resolve, reject, timer}
-let live = { running:false, timer:null, lastOk:0, count:0, windowStart:0, rate:0, layer:null };
-let sessionDead = false; // timeout後は再接続まで送信しない
+let session = null;      // 接続ごとのセッション（旧セッションの処理が新セッションに影響しない）
+let busy = null;         // 排他: "diag" | "live" | null
+let live = { running:false, timer:null, gen:0, count:0, windowStart:0, rate:0,
+             layer:null, lastLayerAt:0, lastMatrixAt:0 };
 
 function log(msg){
   const t = new Date().toLocaleTimeString("ja-JP",{hour12:false});
@@ -206,78 +206,142 @@ function showMatrix(pressed){ // pressed: Set of "col,row"
     d.classList.toggle("on", pressed.has(c+","+r)); });
 }
 
-// ---- WebHID 送受信（許可リスト・単一リクエスト・応答照合）----
-function onReport(e){
-  const data = new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength);
-  if(data[0]===0xBC){ log("通知 BC（レシーバー状態変化）: "+bytesHex(data,8)); result.notes.push("BC notification"); }
-  if(data[0]===0xA3 && live.running){ updateLayer(data[1]); }
-  for(let i=0;i<waiters.length;i++){
-    if(waiters[i].match(data)){
-      const w=waiters.splice(i,1)[0]; clearTimeout(w.timer); w.resolve(data); return;
-    }
+// ---- 通信基盤（セッション管理・許可リスト・排他・鮮度・プライバシー）----
+// 許可リスト: 読み取り専用コマンドのみ。パラメータ範囲も検証する
+const ALLOW = {
+  0xB1:{recvOnly:true}, 0xB2:{recvOnly:true}, 0xB3:{recvOnly:true},
+  0x01:{}, 0xA1:{}, 0x11:{}, 0xA3:{},
+  0x04:{check:p=>p[1]<8&&p[2]<4&&p[3]<14},
+  0x12:{check:p=>(((p[1]<<8)|p[2])+p[3])<=896&&p[3]>0&&p[3]<=28},
+  0x02:{check:p=>p[1]===0x03}, // マトリクス状態のみ
+};
+let sessionSeq = 0;
+class Session{
+  constructor(dev, transport){
+    this.id=++sessionSeq; this.device=dev; this.transport=transport;
+    this.dead=false; this.pending=null; this.verified=false;
+    this.onReport=e=>this.handleReport(e);
   }
-  if(data[0]!==0xA3 && data[0]!==0xBC) log("未照合の受信: "+bytesHex(data,8));
+  handleReport(e){
+    if(session!==this) return; // 旧セッションの受信は無視
+    if(e.reportId!==0) return;
+    const data=new Uint8Array(e.data.buffer,e.data.byteOffset,e.data.byteLength);
+    if(data.length<1) return;
+    if(data[0]===0xBC){
+      log("通知 BC（レシーバー状態変化）: 接続先が変わった可能性があるため通信を停止します。再接続してください");
+      result.notes.push("BC notification: session stopped");
+      this.kill("BC通知"); stopLive(); syncControls();
+      return;
+    }
+    if(data[0]===0xA3 && data[1]<8 && live.running && !(this.pending&&this.pending.cmd===0xA3)){
+      updateLayer(data[1]); // 非同期のレイヤー観測
+    }
+    const pend=this.pending;
+    if(pend && pend.match(data)){
+      this.pending=null; clearTimeout(pend.timer); pend.resolve(data); return;
+    }
+    if(data[0]!==0xA3) log("未照合の受信（cmd="+hex(data[0])+"）"); // 生データは残さない
+  }
+  kill(reason){
+    if(this.dead) return;
+    this.dead=true;
+    if(this.pending){ const pend=this.pending; this.pending=null;
+      clearTimeout(pend.timer); pend.reject(new Error("セッション停止（"+reason+"）")); }
+  }
+  async request(payload, match, label, timeoutMs, quiet){
+    if(this.dead) throw new Error("セッション停止中（再接続してください）");
+    if(session!==this) throw new Error("旧セッションへの送信は禁止");
+    const cmd=payload[0], rule=ALLOW[cmd];
+    if(!rule) throw new Error("許可リスト外のコマンド: "+hex(cmd));
+    if(rule.recvOnly && this.transport!=="receiver") throw new Error(label+" はレシーバー接続時のみ");
+    if(rule.check && !rule.check(payload)) throw new Error(label+" のパラメータが範囲外");
+    if(this.pending) throw new Error("前のリクエストが未完了です");
+    const buf=new Uint8Array(32); buf.set(payload.slice(0,32));
+    let pend;
+    const p=new Promise((resolve,reject)=>{
+      pend={cmd,match,resolve,reject,timer:setTimeout(()=>{
+        if(this.pending===pend) this.pending=null;
+        this.kill("タイムアウト");
+        reject(new Error(label+" タイムアウト（セッションを停止しました）"));
+      },timeoutMs||1500)};
+      this.pending=pend;
+    });
+    p.catch(()=>{}); // 送信失敗時の未処理拒否を防ぐ（本流でもawaitする）
+    if(!quiet) log("送信 "+label+": "+bytesHex(buf,8));
+    try{ await this.device.sendReport(0,buf); }
+    catch(err){
+      if(this.pending===pend) this.pending=null;
+      clearTimeout(pend.timer); this.kill("送信失敗");
+      throw new Error(label+" 送信失敗: "+err.message);
+    }
+    const data=await p;
+    if(!quiet) log("受信 "+label+": "+bytesHex(data,16));
+    return data;
+  }
 }
-async function sendAndWait(payload, match, label, timeoutMs, quiet){
-  if(sessionDead) throw new Error("セッション停止中（再接続してください）");
-  if(waiters.length) throw new Error("前のリクエストが未完了です");
-  const buf = new Uint8Array(32); buf.set(payload.slice(0,32));
-  const p = new Promise((resolve,reject)=>{
-    const w={match,resolve,reject,timer:setTimeout(()=>{
-      waiters = waiters.filter(x=>x!==w); sessionDead = true;
-      reject(new Error(label+" タイムアウト（セッションを停止しました）"));
-    }, timeoutMs||1500)};
-    waiters.push(w);
-  });
-  if(!quiet) log("送信 "+label+": "+bytesHex(buf,8));
-  await device.sendReport(0, buf);
-  const data = await p;
-  if(!quiet) log("受信 "+label+": "+bytesHex(data,16));
-  return data;
+function sendAndWait(payload, match, label, timeoutMs, quiet){
+  if(!session) return Promise.reject(new Error("未接続です"));
+  return session.request(payload, match, label, timeoutMs, quiet);
 }
 const isCmd = c => d => d[0]===c;
+function syncControls(){
+  const connected = !!session && !session.dead;
+  $("diagBtn").disabled = !connected || busy!==null;
+  el.liveBtn.disabled = !connected || (busy!==null && busy!=="live");
+  $("disconnectBtn").disabled = !session;
+  $("downloadBtn").disabled = !session;
+}
 
 // ---- 接続 ----
 $("connectBtn").addEventListener("click", async ()=>{
   try{
     const devices = await navigator.hid.requestDevice({filters:[{vendorId:0x3434}]});
     if(!devices.length){ log("デバイスが選択されませんでした"); return; }
-    device = devices[0];
-    if(!device.opened) await device.open();
-    device.addEventListener("inputreport", onReport);
-    sessionDead = false;
-    result.transport = transport();
-    const colls = device.collections.map(c=>hex(c.usagePage,4)+":"+hex(c.usage,2));
-    const hasFF60 = device.collections.some(c=>c.usagePage===0xFF60 && c.usage===0x61);
-    result.device = { productName:device.productName, vendorId:hex(device.vendorId,4),
-      productId:hex(device.productId,4), collections:colls, hasFF60 };
-    $("devName").textContent = device.productName || "(名称なし)";
-    $("devName").className = "";
-    $("devIds").textContent = hex(device.vendorId,4)+" : "+hex(device.productId,4);
-    $("devIds").className = "";
+    const dev = devices[0];
+    if(session){ session.kill("再接続"); try{session.device.removeEventListener("inputreport",session.onReport);}catch(e){} }
+    stopLive(); busy=null;
+    if(!dev.opened) await dev.open();
+    session = new Session(dev, transport());
+    dev.addEventListener("inputreport", session.onReport);
+    result.transport = session.transport;
+    const colls = dev.collections.map(c=>hex(c.usagePage,4)+":"+hex(c.usage,2));
+    const hasFF60 = dev.collections.some(c=>c.usagePage===0xFF60 && c.usage===0x61);
+    result.device = { productName:dev.productName, vendorId:hex(dev.vendorId,4),
+      productId:hex(dev.productId,4), collections:colls, hasFF60 };
+    $("devName").textContent = dev.productName || "(名称なし)"; $("devName").className="";
+    $("devIds").textContent = hex(dev.vendorId,4)+" : "+hex(dev.productId,4); $("devIds").className="";
     $("devColl").innerHTML = hasFF60 ? '<span class="st-ok">あり</span>'
       : '<span class="st-bad">なし（診断コマンドは送りません）</span>';
-    $("devColls").textContent = colls.join("  ");
-    $("devColls").className = "";
+    $("devColls").textContent = colls.join("  "); $("devColls").className="";
     setStep("enum","done");
-    log(`接続: ${device.productName} VID:PID=${hex(device.vendorId,4)}:${hex(device.productId,4)} collections=${colls.join(",")}`);
-    $("diagBtn").disabled = !hasFF60;
-    el.liveBtn.disabled = !hasFF60;
-    $("disconnectBtn").disabled = false;
-    $("downloadBtn").disabled = false;
+    log(`接続: ${dev.productName} VID:PID=${hex(dev.vendorId,4)}:${hex(dev.productId,4)} collections=${colls.join(",")}`);
+    if(session.transport==="receiver" && !(dev.vendorId===0x3434&&dev.productId===0xD003))
+      log("警告: 検証済みレシーバー（3434:D003）ではありません");
+    if(session.transport==="wired")
+      log("注意: 有線接続は未検証です（診断結果は参考値）");
+    if(!hasFF60) session.kill("FF60:61なし");
+    syncControls();
   }catch(err){ log("接続エラー: "+err.message); }
 });
 $("disconnectBtn").addEventListener("click", async ()=>{
-  stopLive();
-  if(device){ device.removeEventListener("inputreport", onReport);
-    try{ await device.close(); }catch(e){} }
-  device=null; waiters=[]; sessionDead=false;
+  stopLive(); busy=null;
+  if(session){ const s=session; session=null; s.kill("切断");
+    s.device.removeEventListener("inputreport", s.onReport);
+    try{ await s.device.close(); }catch(e){} }
   $("devName").textContent="未接続"; $("devName").className="st-mut";
-  $("diagBtn").disabled=true; el.liveBtn.disabled=true; $("disconnectBtn").disabled=true;
+  el.layerBig.textContent="L–";
+  el.liveState.innerHTML='<span class="st-mut">● 未接続</span>';
+  syncControls();
   log("切断しました");
 });
 navigator.hid && navigator.hid.addEventListener("disconnect", e=>{
-  if(device && e.device===device){ log("デバイスが切断されました"); stopLive(); }
+  if(session && e.device===session.device){
+    log("デバイスが切断されました"); stopLive(); busy=null;
+    session.kill("物理切断"); session=null;
+    el.layerBig.textContent="L–";
+    el.liveState.innerHTML='<span class="st-bad">● 未接続</span>';
+    showMatrix(new Set()); syncControls();
+  }
 });
 
 // ---- 診断 ----
@@ -288,9 +352,10 @@ async function step(name, fn){
     log("✗ "+name+": "+err.message); throw err; }
 }
 $("diagBtn").addEventListener("click", async ()=>{
-  $("diagBtn").disabled = true;
-  const recv = transport()==="receiver";
-  result.transport = transport();
+  if(busy) return;
+  stopLive(); busy="diag"; syncControls();
+  const recv = session && session.transport==="receiver";
+  result.transport = session ? session.transport : null;
   try{
     if(recv){
       await step("b1", async ()=>{
@@ -365,7 +430,7 @@ $("diagBtn").addEventListener("click", async ()=>{
     });
     await step("matrix", async ()=>{
       const d = await sendAndWait([0x02,0x03,0],
-        x=>x[0]===0x02&&x[1]===0x03, "02 03");
+        x=>x[0]===0x02&&x[1]===0x03&&x[2]===0, "02 03", 1500, true); // 押下生データはログに残さない
       const pressed = decodeMatrix(d);
       showMatrix(pressed);
       return { pressedCount:pressed.size }; // 押下位置そのものは保存しない
@@ -373,7 +438,7 @@ $("diagBtn").addEventListener("click", async ()=>{
     log("診断完了");
   }catch(err){
     log("診断を停止しました: "+err.message);
-  }finally{ $("diagBtn").disabled = !device; }
+  }finally{ busy=null; syncControls(); }
 });
 
 function decodeMatrix(d){
@@ -388,20 +453,23 @@ function decodeMatrix(d){
   return pressed;
 }
 
-// ---- ライブ表示 ----
+// ---- ライブ表示（世代管理・鮮度分離）----
 function updateLayer(n){
-  live.layer=n; live.lastOk=performance.now();
+  if(n>=8) return;
+  live.layer=n; live.lastLayerAt=performance.now();
   el.layerBig.textContent = "L"+n;
 }
-async function liveTick(){
-  if(!live.running) return;
+async function liveTick(gen){
+  if(!live.running || gen!==live.gen) return;
   const t0=performance.now();
   try{
     const d = await sendAndWait([0xA3], isCmd(0xA3), "A3", 800, true);
+    if(gen!==live.gen) return; // 停止後に完了した古い応答は表示しない
     updateLayer(d[1]);
-    const m = await sendAndWait([0x02,0x03,0], x=>x[0]===0x02&&x[1]===0x03, "02 03", 800, true);
+    const m = await sendAndWait([0x02,0x03,0], x=>x[0]===0x02&&x[1]===0x03&&x[2]===0, "02 03", 800, true);
+    if(gen!==live.gen) return;
     showMatrix(decodeMatrix(m));
-    live.lastOk=performance.now(); live.count++;
+    live.lastMatrixAt=performance.now(); live.count++;
     if(t0-live.windowStart>=1000){
       live.rate = Math.round(live.count*1000/(t0-live.windowStart));
       live.count=0; live.windowStart=t0;
@@ -409,32 +477,43 @@ async function liveTick(){
     el.liveState.innerHTML='<span class="st-ok">● LIVE</span>';
     el.liveMeta.textContent=`更新レート 約${live.rate}Hz / 最終受信 ${new Date().toLocaleTimeString("ja-JP",{hour12:false})}`;
   }catch(err){
+    if(gen!==live.gen) return;
     el.liveState.innerHTML='<span class="st-bad">● 更新停止（'+err.message+'）</span>';
     showMatrix(new Set());
     stopLive(true);
     return;
   }
-  live.timer=setTimeout(liveTick, 50); // 応答同期＋50ms間隔（実測で調整）
+  if(live.running && gen===live.gen) live.timer=setTimeout(()=>liveTick(gen), 50);
 }
 function stopLive(keepState){
+  if(live.running) live.gen++;
   live.running=false;
   if(live.timer) clearTimeout(live.timer);
+  if(busy==="live") busy=null;
   el.liveBtn.textContent="ライブ開始";
-  if(!keepState){ el.liveState.innerHTML='<span class="st-mut">● 停止中</span>'; showMatrix(new Set()); }
+  if(!keepState){
+    el.liveState.innerHTML='<span class="st-mut">● 停止中'+(live.layer!==null?"（停止時のレイヤー L"+live.layer+"）":"")+'</span>';
+    showMatrix(new Set());
+  }
+  syncControls();
 }
 el.liveBtn.addEventListener("click", ()=>{
   if(live.running){ stopLive(); log("ライブ停止"); return; }
-  if(!device) return;
+  if(!session || session.dead || busy) return;
+  busy="live";
   live.running=true; live.count=0; live.windowStart=performance.now(); live.rate=0;
+  const gen=++live.gen;
   el.liveBtn.textContent="一時停止";
-  syncSmallControls();
+  syncSmallControls(); syncControls();
   log("ライブ開始");
-  liveTick();
+  liveTick(gen);
 });
-setInterval(()=>{ // 古い情報を現在として表示しない
-  if(live.running && performance.now()-live.lastOk>500){
-    el.liveState.innerHTML='<span class="st-warn">● 更新遅延</span>';
-  }
+setInterval(()=>{ // 古い情報を現在として表示しない（レイヤーと押下の鮮度を分離）
+  if(!live.running) return;
+  const now=performance.now();
+  if(now-live.lastMatrixAt>500) showMatrix(new Set());
+  if(now-live.lastLayerAt>500)
+    el.liveState.innerHTML='<span class="st-warn">● 更新遅延（レイヤーは最終観測値）</span>';
 },250);
 
 // ---- 小窓（PiP / 別ウィンドウ）: 状態機械 MAIN→OPENING→PIP|POPUP→MAIN ----
