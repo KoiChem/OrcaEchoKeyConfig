@@ -159,6 +159,7 @@ let device = null;
 let waiters = [];        // {match, resolve, reject, timer}
 let live = { running:false, timer:null, lastOk:0, count:0, windowStart:0, rate:0, layer:null };
 let sessionDead = false; // timeout後は再接続まで送信しない
+let pipWindow = null;
 
 function log(msg){
   const t = new Date().toLocaleTimeString("ja-JP",{hour12:false});
@@ -430,9 +431,10 @@ setInterval(()=>{ // 古い情報を現在として表示しない
 // ---- PiP小窓 ----
 $("pipBtn").addEventListener("click", async ()=>{
   log("小窓ボタンが押されました（PiP対応: "+("documentPictureInPicture" in window)+"）");
+  if(pipWindow && !pipWindow.closed){ pipWindow.focus(); log("小窓は既に開いています（前面に出しました）"); return; }
   try{
     if(!("documentPictureInPicture" in window)) throw new Error("このブラウザはDocument PiP非対応です");
-    const pip = await documentPictureInPicture.requestWindow({width:640,height:360});
+    const pip = await documentPictureInPicture.requestWindow({width:640,height:360}); pipWindow = pip;
     const style = document.createElement("style");
     style.textContent = [...document.styleSheets[0].cssRules].map(r=>r.cssText).join("\n");
     pip.document.head.appendChild(style);
@@ -442,8 +444,8 @@ $("pipBtn").addEventListener("click", async ()=>{
     card.parentNode.insertBefore(placeholder, card);
     pip.document.body.appendChild(card);
     pip.addEventListener("pagehide", ()=>{
-      placeholder.parentNode.insertBefore(card, placeholder);
-      placeholder.remove();
+      pipWindow = null;
+      if(placeholder.parentNode){ placeholder.parentNode.insertBefore(card, placeholder); placeholder.remove(); }
     });
     log("PiP小窓を開きました");
   }catch(err){
