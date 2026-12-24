@@ -69,21 +69,28 @@ footer{color:var(--muted);font-size:13px;margin-top:18px}
 code{font-family:Consolas,"Courier New",monospace;font-size:.92em}
 </style>
 <link rel="stylesheet" href="./editor/style.css">
+<link rel="stylesheet" href="./editor/flow.css">
 </head>
 <body>
 <main>
 <header class="ed-head">
   <div><p class="overline">ORCA ECHO · JP</p><h1>キー配列エディター</h1></div>
-  <div class="ed-actions">
+  <div class="ed-actions" id="exportActions" hidden>
     <span id="editCount" role="status">変更 0 件</span><button id="exportMap" class="primary" aria-describedby="exportReason" disabled>キー設定を書き出す</button>
     <div class="export-guide"><span id="exportReason" role="status">先に設定を開いてください</span>
       <button id="chooseTemplate" aria-label="ひな型のLauncher JSONを選ぶ" hidden>選ぶ</button></div>
   </div>
 </header>
-<section class="card source-card" aria-labelledby="sourceHeading">
-  <div><p class="overline">PROFILE</p><h2 id="sourceHeading">編集する設定</h2><p id="sourceName" class="sub">Launcherで書き出したJSONを開くか、実機から読み取ります。</p></div>
-  <div class="actions"><button id="openMap" class="primary">JSONを開く</button><button id="openDiagnostics">実機から読み取る</button></div>
-  <input type="file" id="mapFile" accept=".json,application/json" hidden><input type="file" id="templateFile" accept=".json,application/json" hidden>
+<section id="flow" class="card flow" aria-labelledby="flowTitle">
+ <ol class="trail" aria-label="操作の進み具合"><li>入口</li><li>読み取り</li><li>編集</li><li>書き出し</li></ol>
+ <div class="journey"><div><p class="overline" id="flowStep">START</p><h2 id="flowTitle" tabindex="-1">どこから始めますか？</h2>
+ <p id="flowStatus" role="status"></p><progress id="readProgress" max="11" value="0" aria-label="診断の進捗" hidden></progress>
+ <div class="actions" id="flowActions"><button class="primary" id="flowPrimary">実機を接続</button><button id="openMap">Launcher JSONを開く</button>
+ <button id="flowLive" hidden>ライブ表示</button><button id="backEdit" hidden>編集中の配列に戻る</button>
+ <a id="openLauncher" class="launch" href="https://launcher.keychron.com/" target="_blank" rel="noopener noreferrer" hidden>公式Launcherを開く ↗</a></div></div>
+ <aside id="contextBox"><p class="overline">CONNECTION</p><strong id="contextState">未接続</strong><span id="sourceName" class="sub">読込元：未選択</span>
+ <div class="actions"><button id="switchSource" hidden>読込元を選ぶ</button><button id="showLive" hidden>ライブ表示</button><button id="stopFromEdit" hidden>ライブを停止</button><button id="editFromLive" hidden>配列を編集</button></div></aside></div>
+ <input type="file" id="mapFile" accept=".json,application/json" hidden><input type="file" id="templateFile" accept=".json,application/json" hidden>
 </section>
 <p id="hardwareNotice" class="transfer-note" hidden>編集・書き出しだけでは実機に反映されません。反映するには、書き出したJSONを公式Launcherで取り込んでください。</p>
 <p id="editorMessage" role="status" aria-live="polite"></p>
@@ -107,8 +114,35 @@ code{font-family:Consolas,"Courier New",monospace;font-size:.92em}
  <details class="card extra-info"><summary>キー図にない位置</summary><p class="note">用途未確認の予備2位置（現在のレイヤー・1行目、閲覧のみ）</p><p id="reservedSlots"></p><p class="note">ノブやパッドの設定、その他の非表示位置は変更せず、書き出すときにそのまま残します。</p></details>
  <details id="diffPanel" class="card"><summary>変更の一覧 <span id="diffCount"></span></summary><ul id="diffList"></ul></details>
 </section>
-<details id="diagnosticPanel" class="card diagnostic"><summary>接続・読み取り診断とライブ表示</summary>
- <p class="note">① 機器を接続 → ② 診断を実行 → ③ 結果を編集。実機への設定書き込みはありません。</p>
+<div id="liveHome" hidden>  <section class="card wide" id="liveCard">
+    <h2>実機のライブ表示</h2>
+    <div class="live-head">
+      <div id="layerBig">L–</div>
+      <div>
+        <div id="liveState" class="st-mut">● 停止中</div>
+        <div class="note" id="liveMeta">更新レート — / 最終受信 —</div>
+      </div>
+    </div>
+    <div class="matrix" id="matrix" aria-label="押下位置マトリクス"></div>
+    <div class="btnrow">
+      <button id="liveBtn" class="primary" disabled>ライブ開始</button>
+      <button id="pipBtn">小窓（PiP）で表示</button>
+      <button id="winBtn">別ウィンドウで表示</button>
+    </div>
+    <p class="note">実機のレイヤーと押下位置を表示します。パスワード入力前には停止してください。</p>
+  </section>
+
+  <section class="card wide">
+    <h2>小窓の状態</h2>
+    <div class="btnrow">
+      <span id="smallState" class="st-mut">小窓は開いていません</span>
+      <button id="closeSmallBtn" disabled>小窓を閉じる</button>
+    </div>
+  </section>
+
+</div>
+<details id="diagnosticPanel" class="card diagnostic"><summary>接続の詳細・診断ログ</summary>
+ <p class="note">接続方式・検証した項目・読み取り結果を確認できます。</p>
  <button id="useSnapshot" disabled>読み取った448値を編集</button>
 <div class="grid">
   <section class="card">
@@ -153,32 +187,6 @@ code{font-family:Consolas,"Courier New",monospace;font-size:.92em}
       <button id="downloadBtn" disabled>診断ログを保存</button>
     </div>
     <p class="note">許可リストにある読み取りコマンドだけを、1件ずつ応答を確認しながら送ります。タイムアウトや想定外の応答があれば、その時点で停止します（自動再試行はしません）。</p>
-  </section>
-
-  <section class="card wide" id="liveCard">
-    <h2>3. ライブ表示テスト（レイヤー＋押下位置）</h2>
-    <div class="live-head">
-      <div id="layerBig">L–</div>
-      <div>
-        <div id="liveState" class="st-mut">● 停止中</div>
-        <div class="note" id="liveMeta">更新レート — / 最終受信 —</div>
-      </div>
-    </div>
-    <div class="matrix" id="matrix" aria-label="押下位置マトリクス"></div>
-    <div class="btnrow">
-      <button id="liveBtn" class="primary" disabled>ライブ開始</button>
-      <button id="pipBtn">小窓（PiP）で表示</button>
-      <button id="winBtn">別ウィンドウで表示</button>
-    </div>
-    <p class="note">上の診断が完了するとライブを開始できます。Fn1／Fn2／両押しでレイヤー表示が L1／L2／L3 に変わるか、押したキーの位置が光るかを確認してください。他のアプリに切り替えた状態でも更新が続くかが常時表示の要です。パスワード入力時はライブを停止してください。</p>
-  </section>
-
-  <section class="card wide">
-    <h2>小窓の状態</h2>
-    <div class="btnrow">
-      <span id="smallState" class="st-mut">小窓は開いていません</span>
-      <button id="closeSmallBtn" disabled>小窓を閉じる</button>
-    </div>
   </section>
 
   <section class="card wide">
@@ -289,11 +297,15 @@ class Session{
   kill(reason){
     if(this.dead) return;
     this.dead=true;this.diagnosed=false;
-    const p=this.pending;if(p)p.settle(false,new Error(reason));
+    const p=this.pending;
+    if(p)this.failure={step:busy?.s===this?busy.step:null,command:hex(p.cmd),sendCompleted:p.sent,responseValidated:p.reply!==null,
+                       timeout:reason==='タイムアウト（'+hex(p.cmd)+'）',elapsedMs:Math.max(0,Math.round(performance.now()-p.started))};
+    this.stopReason=reason;
+    if(p)p.settle(false,new Error(reason));
     if(session!==this)return;
     // Failure belongs to this operation only. Invalidate before any queued continuation.
     if(busy?.s===this && busy.step){
-      result.steps[busy.step]={ok:false,error:reason};setStep(busy.step,'fail');
+      result.steps[busy.step]={ok:false,error:reason,...(this.failure?{transaction:this.failure}:{})};setStep(busy.step,'fail');
     }
     busy=null;resetLive('● 通信停止（再接続してください）','st-warn');syncControls();
     log('通信停止: '+reason);
@@ -324,7 +336,7 @@ class Session{
     const request=args.slice(),buf=new Uint8Array(32);buf.set(request);
     const deadline=performance.now()+timeout;
     const result=await new Promise((resolve,reject)=>{
-      const p={cmd,rule,args:request,sent:false,reply:null,timer:null,
+      const p={cmd,rule,args:request,started:performance.now(),sent:false,reply:null,timer:null,
         settle:(ok,value)=>{
           if(this.pending!==p)return;
           this.pending=null;clearTimeout(p.timer);(ok?resolve:reject)(value);
@@ -363,11 +375,12 @@ function syncControls(){
   $('useSnapshot').disabled=!enabled||!session?.diagnosed||!!busy;
   el.liveBtn.disabled=!enabled||!session?.diagnosed||!!(busy&&(busy.kind!=='live'||busy.stopping));
   $('downloadBtn').disabled=changing||(!session&&!result.devices?.length)||!!(busy&&busy.kind==='diag');
+  window.OrcaFlow?.sync();
 }
 function connectionNote(text='',retry=false){
   $('connectNote').textContent=text;
   $('connectBtn').textContent=retry?'設定用の接続を選び直す':'デバイスを選んで接続';
-  if(text)log(text);
+  if(text)log(text);window.OrcaFlow?.sync();
 }
 function clearDevice(){
   connectionNote();
@@ -381,6 +394,11 @@ function detach(s){
   session=null;busy=null;s.kill('切断');
   s.device.removeEventListener('inputreport',s.onReport);
   result=freshResult();resetLive('● 未接続');clearDevice();syncControls();
+}
+let releasePending=null;
+async function releasePrevious(){
+  const s=releasePending;if(!s)return;
+  await closeOwned(s);if(releasePending===s)releasePending=null;
 }
 async function closeOwned(s){
   if(s?.ownedOpen&&s.device.opened)await s.device.close();
@@ -415,9 +433,9 @@ function showDevices(devices,t,selected){
   $('devColls').textContent=unique(shown.flatMap(d=>d.collections).filter(v=>v!=='FF60:61'))||'—';
   setStep('enum','done');
 }
-$('connectBtn').addEventListener('click',async()=>{
+async function connectDevice(t=transport()){
   if(changing||!navigator.hid)return;
-  const t=transport();changing=true;syncControls();
+  changing=true;syncControls();
   let next=null;
   try{
     let devices;
@@ -431,42 +449,46 @@ $('connectBtn').addEventListener('click',async()=>{
     }
     if(!devices.length){connectionNote('デバイスが選択されませんでした。現在の接続は変更していません。',t==='receiver');return}
     const choice=chooseInterface(devices,t),dev=choice.device;
-    const prev=session;detach(prev);await closeOwned(prev);
+    await releasePrevious();
+    const prev=session;detach(prev);
+    try{await closeOwned(prev)}catch(e){releasePending=prev;throw e}
     result=freshResult();clearDevice();resetLive('● 未接続');showDevices(devices,t,dev);
     if(!dev){connectionNote(choice.note,t==='receiver');return}
     next=new Session(dev,t);session=next;
     if(!dev.opened){await dev.open();next.ownedOpen=true}
     if(session!==next||next.dead){await closeOwned(next);return}
     dev.addEventListener('inputreport',next.onReport);resetLive('● 停止中');
-    connectionNote('レシーバー接続。診断で本体を確認してください。');
+    connectionNote('レシーバー接続。診断で本体を確認してください。');return next;
   }catch(err){if(!next||session===next){next?.kill('接続失敗');connectionNote('接続エラー: '+err.message,t==='receiver')}}
   finally{changing=false;syncControls()}
-});
-$('disconnectBtn').addEventListener('click',async()=>{
+}
+$('connectBtn').addEventListener('click',()=>connectDevice());
+async function disconnectDevice(){
   if(changing||(!session&&!result.devices?.length))return;
   changing=true;const s=session;
   if(s)detach(s);
   else{result=freshResult();clearDevice();syncControls()}
-  try{await closeOwned(s);log('切断しました')}catch(_){log('切断処理に失敗。接続状態を確認してください')}
+  try{await closeOwned(s);log('切断しました');return true}catch(_){releasePending=s;log('切断処理に失敗。接続状態を確認してください');return false}
   finally{changing=false;syncControls()}
-});
+}
+$('disconnectBtn').addEventListener('click',()=>disconnectDevice());
 document.querySelectorAll('input[name="transport"]').forEach(r=>r.addEventListener('change',()=>{
   if(!changing&&!session)connectionNote();
 }));
 navigator.hid?.addEventListener('disconnect',e=>{
-  if(session&&e.device===session.device){detach(session);log('デバイスが切断されました')}
+  if(session&&e.device===session.device){detach(session);connectionNote('デバイスが切断されました。もう一度実機を接続してください。',true)}
 });
 
 // ---- 診断 ----
 const diagnosticSteps=['b1','b2','b3','proto','fw','layers','spot','keymap','layer','matrix'];
 async function diagnosticStep(op,name,fn){
-  guard(op);op.step=name;setStep(name,'run');
+  guard(op);op.step=name;setStep(name,'run');window.OrcaFlow?.sync();
   try{
     const value=await fn();guard(op);result.steps[name]={ok:true,value};setStep(name,'done');op.step=null;
     return value;
   }catch(e){if(active(op))op.s.kill(name+'の診断に失敗');throw e}
 }
-$('diagBtn').addEventListener('click',async()=>{
+async function runDiagnostic(){
   const op=begin('diag');if(!op)return;
   op.s.stage=0;op.s.diagnosed=false;result.steps={};diagnosticSteps.forEach(n=>setStep(n,''));
   resetLive('● 診断中');
@@ -504,7 +526,8 @@ $('diagBtn').addEventListener('click',async()=>{
     setLiveStatus('● 診断時のレイヤー','st-mut');log('診断完了');
   }catch(_){/* The current session reports its own failures. Stale callbacks stay silent. */}
   finally{finish(op)}
-});
+}
+$('diagBtn').addEventListener('click',runDiagnostic);
 
 function decodeMatrix(d){
   // 応答: [02][03][offset][行データ…] 各行 ceil(14/8)=2バイト、上位バイトが上位列
@@ -590,7 +613,7 @@ function syncSmallControls(){
   $("closeSmallBtn").disabled = (smallState==="MAIN");
   $("smallState").textContent = {MAIN:"小窓は開いていません", OPENING:"小窓を開いています…", PIP:"小窓（PiP）で表示中", POPUP:"別ウィンドウで表示中"}[smallState];
 }
-function setSmallState(s){ smallState=s; syncSmallControls(); }
+function setSmallState(s){ smallState=s; syncSmallControls();window.OrcaFlow?.sync(); }
 function restoreCard(){
   if(cardHome.next && cardHome.next.parentNode===cardHome.parent) cardHome.parent.insertBefore(el.liveCard, cardHome.next);
   else cardHome.parent.appendChild(el.liveCard);
@@ -668,12 +691,13 @@ $("downloadBtn").addEventListener("click", ()=>{
   a.download="orca-echo-diagnostic-"+new Date().toISOString().slice(0,19).replace(/[:T]/g,"-")+".json";
   a.click(); URL.revokeObjectURL(a.href);
 });
-$('useSnapshot').addEventListener('click',()=>{
-  if(changing||busy||!session?.allowed||session.dead||!session.diagnosed)return;
+function useReadSnapshot(allowLive=false){
+  if(changing||(busy&&!(allowLive&&busy.kind==='live'&&!busy.stopping))||!session?.allowed||session.dead||!session.diagnosed)return;
   const layers=result.steps.keymap?.value?.layers;
   if(layers?.length===8&&layers.every((l,i)=>l.layer===i&&l.values.length===56))
     window.OrcaEditUI?.importSnapshot(layers.flatMap(l=>l.values));
-});
+}
+$('useSnapshot').addEventListener('click',()=>useReadSnapshot());
 log("ページ読み込み完了。接続方式を選んでデバイスを選んでください。");
 </script>
 <script src="./editor/vendor/md5.js"></script>
@@ -681,5 +705,7 @@ log("ページ読み込み完了。接続方式を選んでデバイスを選ん
 <script src="./editor/model.js"></script>
 <script src="./editor/view.js"></script>
 <script src="./editor/ui.js"></script>
+<script src="./editor/flow-state.js"></script>
+<script src="./editor/workflow.js"></script>
 </body>
 </html>

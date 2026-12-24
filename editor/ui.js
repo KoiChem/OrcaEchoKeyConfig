@@ -13,7 +13,7 @@
     profile=next;source=kind;layer=0;slot=0;E('sourceName').textContent='読込元：'+(kind==='device'?'実機の読み取り':name);
     E('hardwareNotice').hidden=false;
     E('keySearch').value='';E('keyCategory').value='-1';E('editWorkspace').hidden=false;E('diagnosticPanel').open=false;
-    render();updateLayout();msg(kind==='device'?'実機の448位置を読み込みました。書き出しには、編集前の実機設定と一致するLauncher JSONを選んでください。':'448位置を読み込みました。');return true;
+    window.OrcaFlow?.activated(kind);render();updateLayout();msg();return true;
   }
   async function openFile(input,template){
     const file=input.files[0];input.value='';if(!file)return;
@@ -21,7 +21,7 @@
     try{
       if(file.size>2*1024*1024)throw Error('2 MB以下のLauncher JSONを選んでください。');
       const text=await file.text();if(order!==loading||target!==profile)return;
-      if(template){if(!profile||source!=='device')return;profile.attachTemplate(text);render();msg('元の448値が一致しました。JSONを書き出せます。');}
+      if(template){if(!profile||source!=='device')return;profile.attachTemplate(text);window.OrcaFlow?.changed();render();msg('元の448値が一致しました。JSONを書き出せます。');}
       else activate(M.fromLauncher(text),file.name,'file');
     }catch(e){if(order===loading&&target===profile){
       const current=profile?E('sourceName').textContent+'。編集中の設定はそのままです。':'読込元：未選択。';
@@ -32,20 +32,19 @@
   E('mapFile').addEventListener('change',e=>openFile(e.currentTarget,false));
   E('chooseTemplate').addEventListener('click',()=>E('templateFile').click());
   E('templateFile').addEventListener('change',e=>openFile(e.currentTarget,true));
-  E('openDiagnostics').addEventListener('click',()=>{const d=E('diagnosticPanel');d.open=true;d.scrollIntoView({block:'start'});E('connectBtn').focus({preventScroll:true})});
   window.OrcaEditUI=Object.freeze({importSnapshot(values){try{const next=M.fromDevice(values);++loading;if(activate(next,'実機の読み取り結果（この編集で実機は変わりません）','device'))E('editLayers').scrollIntoView({block:'center'})}catch(e){msg(e.message,true)}}});
   E('exportMap').addEventListener('click',()=>{
     if(!profile||!profile.canExport)return;
     try{const data=profile.exportText(),url=URL.createObjectURL(new Blob([data],{type:'application/json'}));
       const a=document.createElement('a');a.href=url;a.download='Orca-echo-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';
-      document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);msg('編集版のJSONを書き出しました。実機の設定は変更していません。');
+      document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);msg('編集版のJSONを書き出しました。実機の設定は変更していません。');window.OrcaFlow?.exported();
     }catch(e){msg(e.message,true)}
   });
   function pick(v){if(!profile||!K.pickable(v)||!K.visible(slot))return;
-    if(profile.change(index(),v)){render();msg(coord(index())+' を「'+K.describe(v)+'」に変更しました。')}
+    if(profile.change(index(),v)){window.OrcaFlow?.changed();render();msg(coord(index())+' を「'+K.describe(v)+'」に変更しました。')}
     if(sheet.open)closeDetail();else E('choices').querySelector('[data-value="'+v+'"]')?.focus({preventScroll:true});
   }
-  for(const [id,fn] of [['undoMap','undo'],['redoMap','redo']])E(id).addEventListener('click',()=>{if(profile?.[fn]()){render();msg(fn==='undo'?'変更を1件取り消しました。':'変更を1件やり直しました。')}});
+  for(const [id,fn] of [['undoMap','undo'],['redoMap','redo']])E(id).addEventListener('click',()=>{if(profile?.[fn]()){window.OrcaFlow?.changed();render();msg(fn==='undo'?'変更を1件取り消しました。':'変更を1件やり直しました。')}});
   function search(){const q=E('keySearch').value.trim(),cat=+E('keyCategory').value;
     return K.search(q,q?-1:cat)}
   function choices(){
@@ -105,18 +104,22 @@
         const idx=56*layer+pos,val=profile.value(idx),b=button(K.label(val),()=>select(pos));b.className='key';b.dataset.slot=pos;
         b.style.setProperty('--keyshift',((side?[1,2,1,0,1,2,3]:[3,2,1,0,1,2,1])[c%7]*1.8)+'px');
         const legend=K.legend(pos);if(legend){const mark=document.createElement('small');mark.className='physical-legend';mark.textContent=legend;b.prepend(mark)}
-        b.classList.toggle('changed',val!==profile.original[idx]);b.setAttribute('aria-pressed',String(pos===slot));b.setAttribute('aria-label',coord(idx)+'：'+K.describe(val));b.title=coord(idx)+' / '+K.describe(val)+' '+K.hex(val);h.append(b);
+        b.classList.toggle('changed',val!==profile.original[idx]);b.setAttribute('aria-pressed',String(pos===slot));b.setAttribute('aria-label',coord(idx)+'：'+K.describe(val)+(legend?'、参考刻印 '+legend:''));b.title=coord(idx)+' / '+K.describe(val)+' '+K.hex(val);h.append(b);
       }
     }
     const idx=index(),v=profile.value(idx),info=E('keyInfo');info.replaceChildren();E('detailTitle').textContent=coord(idx);E('mobileCoord').textContent=coord(idx);E('mobileSummary').textContent=K.describe(v);
-    const legend=K.legend(slot);if(legend)line(info,'物理刻印：'+legend);
+    const legend=K.legend(slot);const fnLegend=legend==='Fn1'||legend==='Fn2';
+    if(legend)line(info,(fnLegend?'標準配置の参考刻印：':'物理刻印：')+legend);
+    if(fnLegend)line(info,'写真の配置を参照。お使いの本体の刻印・単独押しの動作は未確認です。','note');
     line(info,'設定値：'+K.describe(v)+' · '+K.hex(v));
-    if(legend)line(info,'確認時のL0割り当て：'+(legend==='あいう'?'LANG2':'LANG1')+'（上の設定値が編集中の値）','note');
-    if(legend||v===0x90||v===0x91)line(info,'Windowsでの動作は、キーボード配列とIMEの設定によります。','note');
+    if(legend&&!fnLegend)line(info,'確認時のL0割り当て：'+(legend==='あいう'?'LANG2':'LANG1')+'（上の設定値が編集中の値）','note');
+    if(K.triName(v))line(info,'コード名：'+K.triName(v)+'（割り当てと物理刻印は別です）。','note');
+    if(legend&&!fnLegend||v===0x90||v===0x91)line(info,'Windowsでの動作は、キーボード配列とIMEの設定によります。','note');
     if(!K.pickable(v))line(info,'この割り当てはそのまま保持できます。変更した場合は「取り消す」で戻せます。','note');
     E('reservedSlots').textContent=[6,7].map(s=>'列'+(s+1)+'：'+K.hex(profile.value(layer*56+s))).join(' ／ ');
     choices();const list=E('diffList');list.replaceChildren();
     if(!n)line(list,'変更はありません。','note');
+    window.OrcaFlow?.sync();
     for(const e of changes){const li=document.createElement('li');li.textContent=coord(e.index)+'：'+K.label(e.before)+' → '+K.label(e.after);list.append(li)}
   }
   window.addEventListener('beforeunload',e=>{if(dirty()){e.preventDefault();e.returnValue=''}});

@@ -19,13 +19,13 @@
   add(4,1,'透過（TRNS）','下位レイヤーを使用','▽');add(4,0,'無効（NO）','動作なし','なし');
   // Mouse/media codes are from the Keychron mapping table, not USB consumer usage IDs.
   [[0xd1,'左クリック','マウス ボタン1'],[0xd2,'右クリック','マウス ボタン2'],[0xd3,'中クリック','ホイール マウス ボタン3'],[0xa8,'消音','ミュート'],[0xa9,'音量を上げる','音量＋'],[0xaa,'音量を下げる','音量−']].forEach(x=>add(5,...x));
-  const readonly=new Map([[0x7c78,'Fn1'],[0x7c77,'Fn2'],[0x7701,'マクロ1'],[0x7702,'マクロ2'],[0x7703,'マクロ3']]);
+  const readonly=new Map([[0x7c78,'Upper'],[0x7c77,'Lower'],[0x7701,'マクロ1'],[0x7702,'マクロ2'],[0x7703,'マクロ3']]);
   [...'1234567890'].forEach((s,i)=>readonly.set(0x21e+i,'Shift+'+s));
   function hex(v){return '0x'+v.toString(16).toUpperCase().padStart(4,'0')}
   const label=v=>known.get(v)?.short||readonly.get(v)||hex(v);
   const normalize=s=>s.normalize('NFKC').toLowerCase().replace(/[ァ-ヶ]/g,k=>String.fromCharCode(k.charCodeAt(0)-96)).trim();
   function search(text,cat=-1){const q=normalize(text);return options.filter(o=>(cat<0||o.cat===cat)&&(!q||normalize(o.name+' '+o.aliases+' '+o.short+' '+hex(o.value)).includes(q)))}
   const hidden=new Set([6,7,20,21,48,49,50]); // five non-keys and two accessory positions, retained, never edited
-  const physical=new Map([[3*14+3,'ABC'],[3*14+10,'あいう']]);
-  return {cats,legend:i=>physical.get(i),options:Object.freeze(options),label,hex,visible:i=>Number.isInteger(i)&&i>=0&&i<56&&!hidden.has(i),search,pickable:v=>known.has(v),describe:v=>known.get(v)?.name||readonly.get(v)||'未知のコード（保持）'};
+  const physical=new Map([[3*14+3,'ABC'],[3*14+10,'あいう'],[2*14+6,'Fn2'],[3*14+4,'Fn1']]);
+  return {cats,triName:v=>v===0x7c77?'QK_TRI_LAYER_LOWER':v===0x7c78?'QK_TRI_LAYER_UPPER':null,legend:i=>physical.get(i),options:Object.freeze(options),label,hex,visible:i=>Number.isInteger(i)&&i>=0&&i<56&&!hidden.has(i),search,pickable:v=>known.has(v),describe:v=>known.get(v)?.name||readonly.get(v)||'未知のコード（保持）'};
 });

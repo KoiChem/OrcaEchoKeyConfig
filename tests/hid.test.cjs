@@ -244,3 +244,15 @@ test('wired enumerates every chosen interface without opening even a receiver-sh
   for(const d of [m,cfg]){assert.equal(d.opens,0);assert.equal(d.sends.length,0)}
   assert.equal(a.elem('downloadBtn').disabled,false);
 });
+for(const [mode,sent,reply] of [['silent',true,false],['stalled',false,false],['early',false,true]]){
+  test('01 timeout records transaction facts only: '+mode,async()=>{
+    const a=app(),d=await a.connect(),before=d.send,stalled=defer();
+    d.send=req=>{if(req[0]!==1)return before(req);if(mode==='early')d.reply(payload(req));
+      return mode==='silent'?Promise.resolve():stalled.promise};
+    const pending=a.click('diagBtn');await tick();await a.advance(1600);await pending;
+    const f=a.result().steps.proto.transaction;
+    assert.deepEqual(Object.keys(f).sort(),['command','elapsedMs','responseValidated','sendCompleted','step','timeout']);
+    assert.equal(f.command,'01');assert.equal(f.sendCompleted,sent);assert.equal(f.responseValidated,reply);assert.equal(f.step,'proto');assert.equal(f.timeout,true);
+    assert.equal(a.result().steps.b3.ok,true);assert.deepEqual(d.sends.map(x=>x[0]),[177,178,179,1]);stalled.resolve();await tick();
+  });
+}
